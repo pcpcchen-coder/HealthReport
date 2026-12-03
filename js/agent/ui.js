@@ -1,8 +1,9 @@
 // AI 健康助理：對話面板、設定、每小時巡檢、即時語音
-import { load, save, wipe, ready } from './store.js?v=dev';
+import { load, save, wipe, ready, bridge } from './store.js?v=dev';
 import { buildTools, snapshot, mealSlot } from './tools.js?v=dev';
-import { runAgent, listModels } from './llm.js?v=dev';
+import { runAgent, listModels, checkBridge, bridgeLogout, bridgeBase, currentModel } from './llm.js?v=dev';
 import { VoiceSession } from './realtime.js?v=dev';
+import { BrowserVoice, browserVoiceSupported } from './webvoice.js?v=dev';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -123,12 +124,13 @@ export function initAgent(ctx) {
   input.addEventListener('input', autosize);
   $('#ag-mic').onclick = () => (voice ? stopVoice() : guard() && startVoice());
   $('#ag-hang').onclick = stopVoice;
+  $('#ag-orb').onclick = () => voice?.interrupt?.();
   $('#ag-mute').onclick = (e) => { const m = !e.target.classList.contains('on'); e.target.classList.toggle('on', m); e.target.textContent = m ? '🎙 取消靜音' : '🔇 靜音'; voice?.setMuted(m); };
 
   function guard() {
     if (ready()) return true;
     showSettings(true);
-    ctx.toast('請先在設定中輸入 OpenAI API 金鑰，並同意資料傳送說明');
+    ctx.toast(load().settings.provider === 'chatgpt' ? '請先啟動 ChatGPT 橋接器並登入，並同意資料傳送說明' : '請先在設定中輸入 OpenAI API 金鑰，並同意資料傳送說明');
     return false;
   }
 
@@ -142,7 +144,9 @@ export function initAgent(ctx) {
     const next = s.settings.interval && s.lastCheckin ? new Date(s.lastCheckin + s.settings.interval * 60000) : null;
     $('#ag-today').innerHTML = `<span>🍽 今天 ${meals.length} 餐${kcal ? ` · 約 ${kcal} kcal` : ''}</span><span>🏃 運動 ${mins} 分</span>
       <span class="muted">${s.settings.interval ? `⏰ 每 ${s.settings.interval >= 60 ? s.settings.interval / 60 + ' 小時' : s.settings.interval + ' 分'}巡檢${next ? `，下次 ${next.toTimeString().slice(0, 5)}` : ''}` : '⏰ 自動巡檢已關閉'}</span>`;
-    $('#ag-sub').textContent = `${s.settings.model} · 語音 ${s.settings.realtimeModel}`;
+    $('#ag-sub').textContent = s.settings.provider === 'chatgpt'
+      ? `ChatGPT 訂閱 · ${currentModel()}${bridge.checked && !bridge.signedIn ? ' · 未登入' : ''}`
+      : `API · ${s.settings.model} · 語音 ${s.settings.realtimeModel}`;
   }
 
   // ───── 訊息 ─────
@@ -267,23 +271,49 @@ export function initAgent(ctx) {
 
   // ───── 即時語音 ─────
   async function startVoice() {
-    if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) { ctx.toast('這個瀏覽器不支援即時語音（需要 WebRTC 與麥克風權限）'); return; }
+    const sub = load().settings.provider === 'chatgpt';
+    if (!navigator.mediaDevices?.getUserMedia || (sub ? !browserVoiceSupported() : !window.RTCPeerConnection)) {
+      ctx.toast(sub ? '這個瀏覽器不支援語音辨識，請改用 Chrome、Edge 或 Safari' : '這個瀏覽器不支援即時語音（需要 WebRTC 與麥克風權限）');
+      return;
+    }
     abort?.abort();
     showSettings(false);
     $('#ag-voice').hidden = false;
     $('#ag-mic').classList.add('on');
     panel.classList.add('voice-on');
+    const L = { connecting: '連線中…', listening: '請說話，我在聽', hearing: '聽你說…', thinking: '思考中…', speaking: sub ? '回答中（點光球可以打斷）' : '回答中（可以直接打斷我）', idle: '已結束', error: '連線失敗', muted: '已靜音' };
+    const onState = (st, interim) => {
+      $('#ag-vstate').textContent = interim ? `「${interim}」` : L[st] || st;
+      panel.dataset.vstate = st;
+    };
+    const onError = (e) => { ctx.toast(esc(e.message || e), 6000); msgs.insertAdjacentHTML('beforeend', `<div class="msg system"><div class="bubble">⚠ ${esc(e.message || e)}</div></div>`); stopVoice(); };
+    if (sub) {
+      // 訂閱模式：瀏覽器語音辨識 → ChatGPT（含工具）→ 瀏覽器朗讀
+      voice = new BrowserVoice({
+        onState,
+        onTranscript: (role, text) => push({ role, content: text, kind: 'voice' }),
+        onError: (e) => { if (/權限|網路|不支援|麥克風/.test(e.message)) onError(e); else msgs.insertAdjacentHTML('beforeend', `<div class="msg system"><div class="bubble">⚠ ${esc(e.message || e)}</div></div>`); },
+        respond: async (text, onDelta) => {
+          const used = [];
+          const { text: reply } = await runAgent([{ role: 'system', content: systemPrompt(ctx.getState(), { voice: true }) }, ...history()], tools, {
+            onDelta,
+            onTool: (name, args, result) => { if (!result) { used.push(name); $('#ag-vstate').textContent = `🔧 ${TOOL_LABEL[name] || name}…`; } },
+          });
+          if (reply) push({ role: 'assistant', content: reply, kind: 'voice', tools: used });
+          return reply;
+        },
+      });
+      drawOrb();
+      try { await voice.start(); } catch (e) { onError(e); }
+      return;
+    }
     voice = new VoiceSession({
       tools,
       instructions: systemPrompt(ctx.getState(), { voice: true }),
-      onState: (st) => {
-        const L = { connecting: '連線中…', listening: '請說話，我在聽', hearing: '聽你說…', thinking: '思考中…', speaking: '回答中（可以直接打斷我）', idle: '已結束', error: '連線失敗' };
-        $('#ag-vstate').textContent = L[st] || st;
-        panel.dataset.vstate = st;
-      },
+      onState,
       onTranscript: (role, text) => push({ role, content: text, kind: 'voice' }),
       onTool: (name, args, result) => { if (!result) $('#ag-vstate').textContent = `🔧 ${TOOL_LABEL[name] || name}…`; },
-      onError: (e) => { ctx.toast(esc(e.message || e), 6000); msgs.insertAdjacentHTML('beforeend', `<div class="msg system"><div class="bubble">⚠ ${esc(e.message || e)}</div></div>`); stopVoice(); },
+      onError,
     });
     drawOrb();
     try { await voice.start(); } catch (e) { /* onError 已處理 */ }
@@ -349,33 +379,55 @@ export function initAgent(ctx) {
   function fillSettings() {
     const s = load();
     const st = s.settings;
-    const hours = (sel) => Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === sel ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('');
+    const sub = st.provider === 'chatgpt';
+    const hours =(sel) => Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === sel ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('');
     $('#ag-settings').innerHTML = `
       <section>
-        <h4>🔐 連接 ChatGPT（OpenAI）</h4>
+        <h4>🔐 連接 ChatGPT</h4>
         <label class="consent"><input type="checkbox" id="as-consent" ${st.consent ? 'checked' : ''}>
-          <span>我了解：使用 AI 助理時，我的健檢與健康數據摘要會由這個瀏覽器<b>直接傳送給 OpenAI</b> 處理（不經過其他伺服器）。網站本身不會收集任何資料。</span></label>
-        <label>API 金鑰 <input type="password" id="as-key" value="${esc(st.apiKey)}" placeholder="sk-..." autocomplete="off" spellcheck="false"></label>
-        <p class="small muted">到 <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com/api-keys</a> 建立。金鑰只存在這個瀏覽器；建議建立專用的 Project 金鑰並設定每月額度上限。</p>
+          <span>我了解：使用 AI 助理時，我的健檢與健康數據摘要會傳送給 <b>OpenAI（ChatGPT）</b>處理。網站本身不會收集任何資料。</span></label>
+        <div class="seg" role="radiogroup">
+          <label><input type="radio" name="as-prov" value="chatgpt" ${sub ? 'checked' : ''}><span><b>ChatGPT 訂閱</b><small>用 Plus / Pro 方案額度，免 API 金鑰</small></span></label>
+          <label><input type="radio" name="as-prov" value="apikey" ${sub ? '' : 'checked'}><span><b>API 金鑰</b><small>按用量付費，支援 Realtime 即時語音</small></span></label>
+        </div>
+        <div id="as-sub" ${sub ? '' : 'hidden'}>
+          <div class="bridge-status" id="as-bridge">檢查橋接器中…</div>
+          <div class="row wrap"><button class="btn primary" id="as-login">登入 ChatGPT</button><button class="btn" id="as-recheck">重新檢查</button><button class="btn ghost" id="as-logout" hidden>登出</button></div>
+          <label>模型 <select id="as-submodel"><option value="">自動（第一個可用的）</option>${st.subModel ? `<option selected>${esc(st.subModel)}</option>` : ''}</select></label>
+          <details ${bridge.reachable ? '' : 'open'}><summary class="small muted">怎麼啟動 ChatGPT 橋接器？</summary>
+            <ol class="small steps">
+              <li>電腦安裝 <a href="https://nodejs.org/" target="_blank" rel="noopener">Node.js</a>（18 以上）。</li>
+              <li>下載這個 repo（<a href="https://github.com/pcpcchen-coder/HealthReport/archive/refs/heads/main.zip" target="_blank" rel="noopener">ZIP</a> 或 git clone），在資料夾裡執行：<code>node bridge/chatgpt-bridge.mjs</code></li>
+              <li>會自動打開 <code>http://127.0.0.1:1455/</code>，在那裡按「登入 ChatGPT」，用你的 ChatGPT 帳號授權。</li>
+            </ol>
+            <p class="small muted">OpenAI 規定訂閱登入只能回到你自己電腦上的程式，token 也不能放在瀏覽器裡，所以需要這個小橋接器（token 存在 <code>~/.healthscan/</code>）。橋接器要開著助理才能用；手機請改用 API 金鑰模式。</p>
+            <label>橋接器位址 <input id="as-bridge-url" value="${esc(st.bridgeUrl)}"></label>
+          </details>
+        </div>
+        <div id="as-api" ${sub ? 'hidden' : ''}>
+          <label>API 金鑰 <input type="password" id="as-key" value="${esc(st.apiKey)}" placeholder="sk-..." autocomplete="off" spellcheck="false"></label>
+          <p class="small muted">到 <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com/api-keys</a> 建立。金鑰只存在這個瀏覽器；建議建立專用的 Project 金鑰並設定每月額度上限。</p>
+          <details><summary class="small muted">進階：模型與代理伺服器</summary>
+            <label>對話模型 <input id="as-model" list="as-models" value="${esc(st.model)}"></label>
+            <datalist id="as-models">${MODEL_HINTS.map((m) => `<option value="${m}">`).join('')}</datalist>
+            <label>語音模型 <input id="as-rt" value="${esc(st.realtimeModel)}"></label>
+            <label>API 位址 <input id="as-base" value="${esc(st.baseUrl)}"></label>
+            <p class="small muted">不想把金鑰放在瀏覽器？可以部署 repo 裡的 <code>server/openai-proxy-worker.js</code>（Cloudflare Worker），把 API 位址改成它，金鑰欄改填 Worker 的 ACCESS_TOKEN。</p>
+          </details>
+        </div>
         <div class="row"><button class="btn" id="as-test">測試連線</button><span class="small" id="as-test-r"></span></div>
-        <details><summary class="small muted">進階：模型與代理伺服器</summary>
-          <label>對話模型 <input id="as-model" list="as-models" value="${esc(st.model)}"></label>
-          <datalist id="as-models">${MODEL_HINTS.map((m) => `<option value="${m}">`).join('')}</datalist>
-          <label>語音模型 <input id="as-rt" value="${esc(st.realtimeModel)}"></label>
-          <label>API 位址 <input id="as-base" value="${esc(st.baseUrl)}"></label>
-          <p class="small muted">不想把金鑰放在瀏覽器？可以部署 repo 裡的 <code>server/openai-proxy-worker.js</code>（Cloudflare Worker），把 API 位址改成它，金鑰欄改填 Worker 的 ACCESS_TOKEN。</p>
-        </details>
       </section>
       <section>
         <h4>🎙 語音</h4>
-        <label>聲音 <select id="as-voice">${VOICES.map((v) => `<option ${v === st.voice ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+        <p class="small muted" id="as-voice-note">${sub ? 'ChatGPT 訂閱模式：用瀏覽器的語音辨識與朗讀（建議 Chrome / Edge / Safari），由 ChatGPT 思考回答。' : 'API 金鑰模式：使用 OpenAI Realtime 即時語音，可以隨時打斷。'}</p>
+        <label ${sub ? 'hidden' : ''} id="as-voice-wrap">聲音 <select id="as-voice">${VOICES.map((v) => `<option ${v === st.voice ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       </section>
       <section>
         <h4>⏰ 自動健康巡檢</h4>
         <label>頻率 <select id="as-int">${[[0, '關閉'], [60, '每 1 小時'], [120, '每 2 小時'], [180, '每 3 小時'], [240, '每 4 小時']].map(([v, l]) => `<option value="${v}" ${v === st.interval ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <div class="row"><label>勿擾 從 <select id="as-qs">${hours(st.quietStart)}</select></label><label>到 <select id="as-qe">${hours(st.quietEnd)}</select></label></div>
         <label class="consent"><input type="checkbox" id="as-notify" ${st.notify ? 'checked' : ''}><span>巡檢結果用桌面通知提醒我（網頁需開著，可以在背景分頁）</span></label>
-        <p class="small muted">巡檢會分析你最新的數據、今天的飲食運動紀錄，給你這一餐與接下來的運動建議。每次約花費 NT$0.1 以下（gpt-5-mini）。</p>
+        <p class="small muted">巡檢會分析你最新的數據、今天的飲食運動紀錄，給你這一餐與接下來的運動建議。${sub ? '訂閱模式使用你的 ChatGPT 方案額度（Plus 有 5 小時用量上限，與其他 App 共用）。' : '每次約花費 NT$0.1 以下（gpt-5-mini）。'}</p>
       </section>
       <section>
         <h4>🥗 我的偏好（助理會記住）</h4>
@@ -390,13 +442,28 @@ export function initAgent(ctx) {
         <button class="btn" id="as-clear-chat">清除對話</button>
         <button class="btn danger" id="as-wipe">清除助理所有資料</button>
       </div>`;
+    $$('[name="as-prov"]').forEach((r) => (r.onchange = () => { collect(); fillSettings(); }));
+    if (sub) {
+      paintBridge();
+      checkBridge().then(paintBridge);
+      $('#as-recheck').onclick = async () => { collect(); $('#as-bridge').textContent = '檢查中…'; await checkBridge(); paintBridge(); };
+      $('#as-login').onclick = () => {
+        collect();
+        if (!bridge.reachable) { ctx.toast('找不到 ChatGPT 橋接器，請先在電腦執行 node bridge/chatgpt-bridge.mjs', 6000); return; }
+        window.open(`${bridgeBase()}/auth/login`, 'chatgpt-login', 'width=520,height=720');
+        watchLogin();
+      };
+      $('#as-logout').onclick = async () => { await bridgeLogout(); paintBridge(); ctx.toast('已登出 ChatGPT'); };
+    }
     $('#as-test').onclick = async () => {
       collect();
       const r = $('#as-test-r');
       r.textContent = '連線中…';
       try {
+        if (sub) { await checkBridge(); paintBridge(); }
         const ids = await listModels();
-        r.innerHTML = `<span style="color:var(--normal)">✓ 連線成功</span>`;
+        r.innerHTML = `<span style="color:var(--normal)">✓ 連線成功${sub ? `（${ids.length} 個模型可用）` : ''}</span>`;
+        if (sub) { fillSubModels(ids); return; }
         const chat = ids.filter((i) => /^(gpt|o\d|chatgpt)/.test(i) && !/realtime|audio|transcribe|tts|image|search|embedding/.test(i));
         if (chat.length) $('#as-models').innerHTML = chat.map((m) => `<option value="${m}">`).join('');
         const rt = ids.filter((i) => /realtime/.test(i));
@@ -407,7 +474,8 @@ export function initAgent(ctx) {
       collect();
       if (load().settings.notify && 'Notification' in window && Notification.permission === 'default') { try { await Notification.requestPermission(); } catch (e) { /* ignore */ } }
       if (!load().settings.consent) { ctx.toast('需要勾選同意，才能使用 AI 助理'); return; }
-      if (!ready()) { ctx.toast('請輸入 API 金鑰'); return; }
+      if (load().settings.provider === 'chatgpt') await checkBridge();
+      if (!ready()) { ctx.toast(load().settings.provider === 'chatgpt' ? '請先啟動橋接器並登入 ChatGPT' : '請輸入 API 金鑰'); return; }
       ctx.toast('已儲存');
       showSettings(false);
     };
@@ -423,6 +491,7 @@ export function initAgent(ctx) {
     const s = load();
     const v = (id) => $(id)?.value.trim();
     Object.assign(s.settings, {
+      provider: $('[name="as-prov"]:checked')?.value || 'chatgpt', bridgeUrl: v('#as-bridge-url') || s.settings.bridgeUrl, subModel: $('#as-submodel') ? $('#as-submodel').value : s.settings.subModel,
       consent: $('#as-consent').checked, apiKey: v('#as-key'), model: v('#as-model') || 'gpt-5-mini', realtimeModel: v('#as-rt') || 'gpt-realtime',
       baseUrl: v('#as-base') || 'https://api.openai.com/v1', voice: v('#as-voice'), interval: +v('#as-int'), quietStart: +v('#as-qs'), quietEnd: +v('#as-qe'), notify: $('#as-notify').checked,
     });
@@ -430,6 +499,42 @@ export function initAgent(ctx) {
     save();
     renderToday();
   }
+
+  // ───── ChatGPT 橋接器 ─────
+  function paintBridge() {
+    const el = $('#as-bridge');
+    if (!el) return;
+    const onPages = location.hostname.endsWith('github.io');
+    if (!bridge.checked) el.innerHTML = '檢查橋接器中…';
+    else if (!bridge.reachable) {
+      el.innerHTML = `<span class="bad">● 找不到橋接器</span>：請在電腦執行 <code>node bridge/chatgpt-bridge.mjs</code>${onPages ? `，然後改用 <a href="${esc(bridgeBase())}/" target="_blank" rel="noopener">${esc(bridgeBase())}/</a> 開啟（最穩定；資料可用「匯出 / 匯入」搬過去）` : ''}。`;
+    } else if (!bridge.signedIn) el.innerHTML = '<span class="warn">● 橋接器已連線</span>，尚未登入 ChatGPT。';
+    else el.innerHTML = `<span class="ok">● 已連接 ChatGPT</span>${bridge.email ? `：${esc(bridge.email)}` : ''}`;
+    if ($('#as-logout')) $('#as-logout').hidden = !bridge.signedIn;
+    if ($('#as-login')) $('#as-login').textContent = bridge.signedIn ? '重新登入' : '登入 ChatGPT';
+    renderToday();
+    if (bridge.signedIn && $('#as-submodel')?.options.length <= 2) listModels().then(fillSubModels).catch(() => {});
+  }
+  function fillSubModels(ids) {
+    const sel = $('#as-submodel');
+    if (!sel) return;
+    const cur = load().settings.subModel;
+    sel.innerHTML = `<option value="">自動（第一個可用的）</option>${ids.map((i) => `<option ${i === cur ? 'selected' : ''}>${esc(i)}</option>`).join('')}`;
+  }
+  let loginTimer;
+  function watchLogin() {
+    clearInterval(loginTimer);
+    const until = Date.now() + 180000;
+    loginTimer = setInterval(async () => {
+      await checkBridge();
+      paintBridge();
+      if (bridge.signedIn || Date.now() > until) {
+        clearInterval(loginTimer);
+        if (bridge.signedIn) ctx.toast(`✓ 已連接 ChatGPT${bridge.email ? `（${esc(bridge.email)}）` : ''}`);
+      }
+    }, 2000);
+  }
+  if (S.settings.provider === 'chatgpt') checkBridge().then(() => { renderToday(); if (!panel.hidden && !$('#ag-settings').hidden) paintBridge(); });
 
   renderToday();
   return { open, close, ask, checkin };

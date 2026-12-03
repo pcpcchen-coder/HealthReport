@@ -3,6 +3,9 @@ const KEY = 'healthreport.agent.v1';
 
 export const DEFAULTS = {
   settings: {
+    provider: 'chatgpt', // 'chatgpt' = ChatGPT 訂閱（本機橋接器）；'apikey' = OpenAI API 金鑰
+    bridgeUrl: 'http://127.0.0.1:1455',
+    subModel: '', // 訂閱模式使用的模型；空白 = 自動選第一個可用的
     apiKey: '',
     baseUrl: 'https://api.openai.com/v1',
     model: 'gpt-5-mini',
@@ -33,6 +36,8 @@ export function load() {
       if (raw[k] == null) continue;
       cache[k] = Array.isArray(DEFAULTS[k]) || typeof DEFAULTS[k] !== 'object' ? raw[k] : { ...DEFAULTS[k], ...raw[k] };
     }
+    // 舊版只有 API 金鑰模式：已經填過金鑰的人維持原本的連線方式
+    if (raw.settings && !raw.settings.provider && raw.settings.apiKey) cache.settings.provider = 'apikey';
   }
   return cache;
 }
@@ -52,7 +57,12 @@ export function wipe() {
   try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ }
 }
 
+// 橋接器狀態（由 ui.js 查詢後更新）
+export const bridge = { reachable: false, signedIn: false, email: null, checked: false };
+
 export const ready = () => {
   const s = load().settings;
-  return s.consent && (s.apiKey || !s.baseUrl.startsWith('https://api.openai.com'));
+  if (!s.consent) return false;
+  if (s.provider === 'chatgpt') return bridge.signedIn;
+  return !!(s.apiKey || !s.baseUrl.startsWith('https://api.openai.com'));
 };

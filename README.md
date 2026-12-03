@@ -17,7 +17,7 @@
 | Apple 健康 | 直接匯入 iPhone 匯出的 `輸出.zip`／`export.zip`（以串流方式處理，幾 GB 的檔案也可以）：步數、運動時間、靜止心率、HRV、VO₂max、血氧、睡眠、體重、居家血壓、血糖、心律不整通知 |
 | 整合分析 | 交叉比對健檢與日常數據，例如：血脂偏高＋活動量不足、健檢後體重變化與脂肪肝、白袍高血壓／隱藏性高血壓、心律不整通知 vs 靜態心電圖、睡眠不足與代謝指標 |
 | 多年追蹤 | 每次健檢各存一份報告，數值旁顯示趨勢線；日常數據圖表會標出健檢日期 |
-| **AI 健康助理** | 右下角 AI 按鈕。接上 ChatGPT（OpenAI API），會讀你的健檢與 Apple 健康數據再回答、在 3D 人體上標出器官；**每小時自動健康巡檢**給餐點與運動建議；記錄飲食運動、記住過敏與目標；**🎙 即時語音對話**（OpenAI Realtime）。設計說明見 [docs/AI-AGENT.md](docs/AI-AGENT.md) |
+| **AI 健康助理** | 右下角 AI 按鈕。接上 ChatGPT（**用 ChatGPT Plus / Pro 訂閱登入**，或 OpenAI API 金鑰），會讀你的健檢與 Apple 健康數據再回答、在 3D 人體上標出器官；**每小時自動健康巡檢**給餐點與運動建議；記錄飲食運動、記住過敏與目標；**🎙 語音對話**（訂閱模式用瀏覽器語音辨識＋朗讀；API 模式用 OpenAI Realtime）。設計說明見 [docs/AI-AGENT.md](docs/AI-AGENT.md) |
 | 分析摘要 | 一鍵產生 Markdown 摘要（已複製到剪貼簿），可以貼給醫師或 AI 一起討論 |
 
 ## 使用方式
@@ -43,7 +43,12 @@ python3 -m http.server 8000
 2. **影像、內視鏡發現**：在「編輯 → 影像 / 檢查發現」分頁，照報告填入每項檢查的描述與狀態。
 3. **影像光碟**：按「◉ 影像」，選擇光碟的根目錄。
 4. **Apple 健康**：iPhone「健康」App → 右上角大頭照 → 輸出所有健康資料，把 `輸出.zip`（英文介面為 `export.zip`）傳到電腦後拖進「匯入資料」。
-5. **AI 健康助理**：按右下角 AI → ⚙ 設定，輸入 OpenAI API 金鑰（[platform.openai.com/api-keys](https://platform.openai.com/api-keys)，建議設定每月額度上限），勾選同意後即可對話、語音與自動巡檢。
+5. **AI 健康助理**：按右下角 AI → ⚙ 設定，選一種連線方式：
+   - **ChatGPT 訂閱（推薦，Plus / Pro）**：用 ChatGPT 方案額度，不需要 API 金鑰。在電腦上執行橋接器，然後打開 <http://127.0.0.1:1455/> 按「登入 ChatGPT」：
+     ```bash
+     node bridge/chatgpt-bridge.mjs
+     ```
+   - **API 金鑰**：輸入 OpenAI API 金鑰（[platform.openai.com/api-keys](https://platform.openai.com/api-keys)，建議設定每月額度上限）。手機上請用這個模式；也支援 Realtime 即時語音。
 6. 按「⬇ 匯出」備份成 JSON。之後換電腦或瀏覽器，再匯入這個 JSON 即可。
 
 ## 資料格式
@@ -78,6 +83,7 @@ python3 -m http.server 8000
 ## 隱私
 
 - 資料只存在瀏覽器的 localStorage；Apple 健康只保留最近 3 年的「每日彙總」，不保存原始紀錄。
+- ChatGPT 訂閱登入的 token 依 OpenAI 規定只存在你電腦上的 `~/.healthscan/chatgpt.json`（權限 0600），不放進瀏覽器；橋接器只接受本機與本站的請求。
 - AI 助理的金鑰、偏好、飲食運動紀錄與對話也只存在瀏覽器；不想把金鑰放在瀏覽器，可部署 `server/openai-proxy-worker.js`（Cloudflare Worker）當代理。
 - DICOM 影像只在記憶體中讀取，重新整理後就會清除。
 - **請不要把自己的健檢資料、影像或 `export.zip` commit 到這個 repo**（`.gitignore` 已排除常見檔名）。
@@ -104,9 +110,12 @@ js/
   agent/
     ui.js         AI 助理面板、健康巡檢排程、語音介面
     tools.js      助理可呼叫的健康工具（function calling）
-    llm.js        ChatGPT 串流與工具迴圈
-    realtime.js   即時語音（WebRTC）
+    llm.js        ChatGPT 串流與工具迴圈（訂閱：Responses API；金鑰：Chat Completions）
+    realtime.js   即時語音（WebRTC，API 金鑰模式）
+    webvoice.js   瀏覽器語音辨識＋朗讀（訂閱模式）
     store.js      助理設定、記憶與紀錄
+bridge/
+  chatgpt-bridge.mjs      ChatGPT 訂閱橋接器（Sign in with ChatGPT，本機執行，零依賴）
 server/
   openai-proxy-worker.js  選用的 OpenAI 代理（Cloudflare Worker）
   dicom.js        DICOM 影像檢視器
