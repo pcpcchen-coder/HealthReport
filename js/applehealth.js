@@ -1,4 +1,5 @@
-// Apple Health 匯入：讀取 iPhone「健康」App 匯出的 export.zip（或解壓後的 export.xml）。
+// Apple Health 匯入：讀取 iPhone「健康」App 匯出的壓縮檔（英文介面為 export.zip / export.xml，
+// 中文介面為 輸出.zip / 輸出.xml，其他語言也會被翻譯），或解壓後的主 XML 檔。
 // 檔案可能有好幾 GB，所以用串流方式解壓與逐行解析，只保留「每日彙總」數值，原始紀錄不會留在記憶體或儲存空間。
 
 const HK = 'HKQuantityTypeIdentifier';
@@ -204,18 +205,21 @@ export async function parseAppleHealth(file, onProgress) {
   const tick = (n) => { read += n; onProgress?.(Math.min(1, read / total), agg.count); };
 
   if (/\.xml$/i.test(file.name)) {
+    if (/cda/i.test(file.name)) throw new Error(`「${file.name}」是臨床文件格式，請改選同一資料夾裡的主檔案（export.xml／輸出.xml），或直接匯入整個 .zip`);
     await streamLines(file.stream(), agg, tick);
+    if (!agg.count) throw new Error('檔案裡沒有可辨識的健康紀錄');
     return agg.finish();
   }
 
-  // ZIP：串流解壓，只處理 export.xml（略過 export_cda.xml、心電圖、路線檔）
+  // ZIP：串流解壓，只處理主資料檔。檔名會隨 iPhone 語言而不同（export.xml、輸出.xml…），
+  // 所以不看檔名，而是挑第一個 .xml，並略過 CDA 臨床文件（*_cda.xml）、心電圖、路線檔與 macOS 的隱藏檔。
   fflate ||= await import('https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js');
   let found = false;
   const dec = new TextDecoder();
   let rest = '';
   let failed = null;
   const unzip = new fflate.Unzip((entry) => {
-    if (!/(^|\/)export\.xml$/.test(entry.name)) return;
+    if (found || !isMainXml(entry.name)) return;
     found = true;
     entry.ondata = (err, chunk, final) => {
       if (err) { failed = err; return; }
@@ -239,8 +243,17 @@ export async function parseAppleHealth(file, onProgress) {
       await new Promise((r) => setTimeout(r, 0));
     }
   }
-  if (!found) throw new Error('壓縮檔裡找不到 export.xml，請確認是「健康」App 匯出的檔案');
+  if (!found) throw new Error('壓縮檔裡找不到健康資料（export.xml／輸出.xml），請確認是「健康」App 匯出的檔案');
+  if (!agg.count) throw new Error('檔案裡沒有可辨識的健康紀錄，請確認是「健康」App 匯出的主檔案（不是 _cda.xml）');
   return agg.finish();
+}
+
+export function isMainXml(name) {
+  const base = name.split('/').pop();
+  if (!/\.xml$/i.test(base)) return false;
+  if (/cda/i.test(base) || base.startsWith('._') || name.startsWith('__MACOSX')) return false;
+  if (/(^|\/)(electrocardiograms|workout-routes|clinical-records)\//i.test(name)) return false;
+  return true;
 }
 
 export function mergeWearable(a, b) {

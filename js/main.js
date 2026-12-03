@@ -269,8 +269,8 @@ function renderHealth() {
   $('#health-meta').textContent = W ? `來源：${W.source}，${W.firstDay} ～ ${W.lastDay}，共 ${Object.keys(W.days).length} 天（匯入於 ${String(W.importedAt).slice(0, 10)}）` : '';
   if (!WA) {
     body.innerHTML = `<div class="empty-state"><div class="big">⌚</div><p>還沒有匯入 Apple 健康的資料。</p>
-      <p class="small">iPhone「健康」App → 右上角大頭照 → 輸出所有健康資料 → 把 <code>export.zip</code> 傳到電腦後匯入。</p>
-      <div class="row" style="justify-content:center"><label class="btn primary file-btn">選擇 export.zip<input type="file" accept=".zip,.xml" class="ah-file"></label>
+      <p class="small">iPhone「健康」App → 右上角大頭照 → 輸出所有健康資料 → 把 <code>輸出.zip</code>（英文介面為 <code>export.zip</code>）傳到電腦後匯入。</p>
+      <div class="row" style="justify-content:center"><label class="btn primary file-btn">選擇 輸出.zip / export.zip<input type="file" accept=".zip,.xml" class="ah-file"></label>
       <button class="btn" id="ah-demo">產生示範數據</button></div></div>`;
     $('.ah-file', body).onchange = (e) => importAppleHealth(e.target.files[0]);
     $('#ah-demo').onclick = () => { const d = structuredClone(state.data); d.wearable = demoWearable(); setData(d, { sample: state.isSample, keepIdx: true }); renderHealth(); };
