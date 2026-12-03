@@ -44,13 +44,52 @@ python3 -m http.server 8000
 3. **影像光碟**：按「◉ 影像」，選擇光碟的根目錄。
 4. **Apple 健康**：iPhone「健康」App → 右上角大頭照 → 輸出所有健康資料，把 `輸出.zip`（英文介面為 `export.zip`）傳到電腦後拖進「匯入資料」。
 5. **AI 健康助理**：按右下角 AI → ⚙ 設定，選一種連線方式：
-   - **ChatGPT 訂閱（推薦，Plus / Pro）**：用 ChatGPT 方案額度，不需要 API 金鑰；文字與 GPT-Live 即時語音都走 Codex 額度（做法同 [AIOS](https://github.com/pcpcchen-coder/AIOS)）。在電腦上（Node.js 22 以上）執行橋接器，然後打開 <http://127.0.0.1:1455/> 按「登入 ChatGPT」：
-     ```bash
-     node bridge/chatgpt-bridge.mjs
-     ```
-     登入只能回到 1455 或 1457 埠；如果 1455 被 Codex 等程式占用，改用 `PORT=1457 node bridge/chatgpt-bridge.mjs`。
+   - **ChatGPT 訂閱（推薦，Plus / Pro）**：用 ChatGPT 方案額度，不需要 API 金鑰。步驟見下方〈[用 ChatGPT 訂閱啟用 AI 健康助理](#用-chatgpt-訂閱啟用-ai-健康助理)〉。
    - **API 金鑰**：輸入 OpenAI API 金鑰（[platform.openai.com/api-keys](https://platform.openai.com/api-keys)，建議設定每月額度上限）。手機上請用這個模式；也支援 Realtime 即時語音。
 6. 按「⬇ 匯出」備份成 JSON。之後換電腦或瀏覽器，再匯入這個 JSON 即可。
+
+## 用 ChatGPT 訂閱啟用 AI 健康助理
+
+用你的 ChatGPT Plus / Pro 方案額度，不需要 API 金鑰；文字對話與 GPT-Live 即時語音都算 ChatGPT 方案的 Codex 額度（做法同 [AIOS](https://github.com/pcpcchen-coder/AIOS)）。OpenAI 規定登入只能回到你自己電腦上的程式，所以要在電腦上執行一個小「橋接器」。它不需要安裝任何套件。
+
+### 第一次設定
+
+1. 電腦安裝 [Node.js](https://nodejs.org/) **22 以上**（在終端機輸入 `node -v` 確認）。
+2. 下載這個 repo：用 `git clone https://github.com/pcpcchen-coder/HealthReport.git`，或下載 [ZIP](https://github.com/pcpcchen-coder/HealthReport/archive/refs/heads/main.zip) 後解壓縮。
+3. 在終端機進入 repo 資料夾，啟動橋接器：
+   ```bash
+   node bridge/chatgpt-bridge.mjs
+   ```
+   會自動打開 <http://127.0.0.1:1455/>。這個終端機視窗要一直開著，助理才能使用。
+4. 在網頁右下角按 **AI** → ⚙ 設定 → 選「**ChatGPT 訂閱**」，勾選同意，按「**登入 ChatGPT**」，用你的 ChatGPT 帳號授權。看到「✓ 已連接 ChatGPT」就完成了。
+5. 按「**測試連線**」。畫面應該顯示「✓ 連線成功，模型 ○○ 可以使用」。按「儲存」後就可以開始對話；按 🎙 可以用即時語音。
+
+### 之後每次使用
+
+在 repo 資料夾執行 `node bridge/chatgpt-bridge.mjs`，打開 <http://127.0.0.1:1455/> 就可以用。登入狀態會保留，不用重新登入。
+
+### 從舊版更新
+
+1. 在 repo 資料夾更新程式（`git pull`，或重新下載 ZIP），並確認 Node.js 是 22 以上。
+2. 先結束舊的橋接器（在它的視窗按 Ctrl+C），再重新執行：
+   ```bash
+   node bridge/chatgpt-bridge.mjs
+   ```
+3. 到 ⚙ 設定重新按一次「**登入 ChatGPT**」。憑證檔已經換成 `~/.healthscan/codex.json`，舊的登入不能再用。
+4. 按「**測試連線**」，畫面應該顯示「✓ 連線成功，模型 ○○ 可以使用」；再按 🎙 試試麥克風。
+
+### 常見問題
+
+| 狀況 | 怎麼辦 |
+|---|---|
+| 設定裡顯示「找不到橋接器」 | 確認 `node bridge/chatgpt-bridge.mjs` 的視窗還開著，再按「重新檢查」。從 GitHub Pages 網站連不上時，改用 <http://127.0.0.1:1455/> 開啟（資料可以用「⬇ 匯出 / 匯入」搬過去）。 |
+| 「連接埠 1455 已被使用」 | 可能是另一個橋接器或 Codex 正在執行。關掉它，或改用 `PORT=1457 node bridge/chatgpt-bridge.mjs`，再打開 <http://127.0.0.1:1457/>，並在設定的「橋接器位址」填 `http://127.0.0.1:1457`。登入只接受 1455 或 1457 埠。 |
+| 顯示「橋接器是舊版」 | 照上面〈從舊版更新〉做一次。 |
+| 「ChatGPT 方案額度已用完，約 N 分鐘後重置」 | Plus 方案有用量上限（與 Codex 等其他用途共用），等重置後再用。 |
+| 即時語音不能用 | 助理會顯示原因，並自動改用瀏覽器語音辨識加朗讀。若要用瀏覽器語音，也可以在設定的「語音引擎」直接切換。 |
+| 想登出 | ⚙ 設定按「登出」：會撤銷授權並刪除電腦上的憑證。 |
+
+> 手機無法執行橋接器，請改用 **API 金鑰** 模式。
 
 ## 資料格式
 
