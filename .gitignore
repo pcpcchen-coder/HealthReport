@@ -1,0 +1,10 @@
+# 個人健康資料請勿提交到 repo
+private/
+my-data/
+*.dcm
+DICOMDIR
+export.zip
+apple_health_export/
+health-report-*.json
+health-summary-*.md
+.DS_Store
