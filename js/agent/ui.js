@@ -2,7 +2,7 @@
 import { load, save, wipe, ready, bridge } from './store.js?v=dev';
 import { buildTools, snapshot, mealSlot } from './tools.js?v=dev';
 import { runAgent, listModels, checkBridge, bridgeLogout, bridgeBase, currentModel, subModel } from './llm.js?v=dev';
-import { LiveSession } from './live.js?v=dev';
+import { LiveSession, LIVE_VOICES, LIVE_MODEL } from './live.js?v=dev';
 import { VoiceSession } from './realtime.js?v=dev';
 import { BrowserVoice, browserVoiceSupported } from './webvoice.js?v=dev';
 
@@ -16,7 +16,6 @@ const TOOL_LABEL = {
   get_today_context: '查看今天的紀錄', log_meal: '記錄飲食', log_workout: '記錄運動', get_logs: '讀取飲食運動紀錄',
   update_preferences: '記住你的偏好', highlight_organ: '在 3D 人體上標示器官', show_metric_chart: '打開趨勢圖',
 };
-const LIVE_VOICES = ['pearl', 'quartz', 'ripple', 'halo', 'vesper', 'willow', 'stone', 'gleam', 'meridian', 'beacon', 'delta', 'cinder', 'juni', 'nuri'];
 const VOICES = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'];
 const MODEL_HINTS = ['gpt-5-mini', 'gpt-5', 'gpt-5-nano', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini'];
 const CHIPS = [
@@ -53,6 +52,20 @@ ${voice
 ${now.toLocaleString('zh-TW', { hour12: false })}（星期${'日一二三四五六'[now.getDay()]}，${mealSlot(now)}時段）
 
 # 使用者資料快照（需要細節時再用工具查）
+${snapshot(state)}`;
+}
+
+// GPT-Live 語音層的指示（參考 AIOS buildLiveInstructions）：語音模型自己沒有工具，做事一律交辦
+function liveInstructions(state) {
+  return `你是「HEALTH//SCAN」AI 健康助理的語音層，正在和使用者即時語音對話。你自己沒有任何工具。
+一律用台灣繁體中文說話，口語、自然、簡短，通常一到三句；使用者隨時會插話，被打斷後以使用者的新內容為準，不要重複剛才的話。
+需要做事時（查健檢數值、Apple 健康趨勢、今天的飲食運動紀錄；記錄吃了什麼或做了什麼運動；記住飲食偏好或過敏；在 3D 人體標示器官、打開趨勢圖；給具體的飲食或運動建議），一律交辦（delegate），每個請求只交辦一次，等結果回來。
+只轉述交辦結果；結果回來之前不能說已經記錄、查到或打開了。結果說失敗或不確定時照實說。
+交辦結果在 speakable 頻道時，用自己的話自然說出；commentary 頻道是安靜的背景，不要念出來。不要提到交辦、頻道或系統。
+你不是醫師，不做診斷、不開藥、不建議停藥或改劑量。使用者描述胸痛、呼吸困難、單側無力、口齒不清、意識改變、嚴重出血或自傷念頭時，立刻請他撥 119 或就醫。
+目前時間：${new Date().toLocaleString('zh-TW', { hour12: false })}（${mealSlot()}時段）。
+
+# 使用者資料快照（閒聊可以直接用；要細節或建議時交辦）
 ${snapshot(state)}`;
 }
 
@@ -292,23 +305,28 @@ export function initAgent(ctx) {
     };
     const onError = (e) => { ctx.toast(esc(e.message || e), 6000); msgs.insertAdjacentHTML('beforeend', `<div class="msg system"><div class="bubble">⚠ ${esc(e.message || e)}</div></div>`); stopVoice(); };
     if (sub && load().settings.voiceEngine !== 'browser' && window.RTCPeerConnection) {
-      // 訂閱模式優先試 GPT-Live（橋接器用訂閱 token 建立 session）；不行就退回瀏覽器語音
-      let backendModel;
-      try { backendModel = await subModel(); } catch (e) { onError(e); return; }
+      // 訂閱模式優先試 GPT-Live（gpt-live-1-codex，同 AIOS）：語音模型負責聽說，需要做事時交辦給 ChatGPT＋健康工具
       voice = new LiveSession({
-        tools,
-        backendModel,
-        instructions: `${systemPrompt(ctx.getState(), { voice: true })}\n\n# 你的角色\n你是語音前台。需要查使用者的健康資料、記錄飲食運動、在 3D 人體標示器官，或給具體的飲食運動建議時，交給後端處理（後端可以呼叫工具），再用口語簡短轉述結果。`,
-        backendInstructions: systemPrompt(ctx.getState(), { voice: true }),
+        instructions: liveInstructions(ctx.getState()),
+        delegate: async (text, transcript, signal) => {
+          const { text: reply } = await runAgent([
+            { role: 'system', content: `${systemPrompt(ctx.getState(), { voice: true })}\n\n# 交辦\n以下是語音助理轉交的請求，你的回答會由語音助理念給使用者聽：直接給結論與具體建議，2–4 句、口語、不要符號格式。` },
+            ...transcript.slice(-8),
+            { role: 'user', content: text },
+          ], tools, {
+            signal,
+            onTool: (name, args, result) => { if (!result) $('#ag-vstate').textContent = `🔧 ${TOOL_LABEL[name] || name}…`; },
+          });
+          return reply;
+        },
         onState,
         onTranscript: (role, text) => push({ role, content: text, kind: 'voice' }),
-        onTool: (name, args, result) => { if (!result) $('#ag-vstate').textContent = `🔧 ${TOOL_LABEL[name] || name}…`; },
         onError,
       });
       drawOrb();
       try {
         await voice.start();
-        $('#ag-vsub').textContent = `GPT-Live · ${voice.model} ＋ ${backendModel}`;
+        $('#ag-vsub').textContent = `GPT-Live · ${voice.model} ＋ ${currentModel()}`;
         return;
       } catch (e) {
         cancelAnimationFrame(rafId);
@@ -426,14 +444,15 @@ export function initAgent(ctx) {
         <div id="as-sub" ${sub ? '' : 'hidden'}>
           <div class="bridge-status" id="as-bridge">檢查橋接器中…</div>
           <div class="row wrap"><button class="btn primary" id="as-login">登入 ChatGPT</button><button class="btn" id="as-recheck">重新檢查</button><button class="btn ghost" id="as-logout" hidden>登出</button></div>
-          <label>模型 <select id="as-submodel"><option value="">自動（第一個可用的）</option>${st.subModel ? `<option selected>${esc(st.subModel)}</option>` : ''}</select></label>
+          <label>模型（留空＝自動）<input id="as-submodel" list="as-submodels" value="${st.subModelAuto ? '' : esc(st.subModel)}" placeholder="${st.subModelAuto && st.subModel ? `自動（目前：${esc(st.subModel)}）` : '自動'}" spellcheck="false"></label>
+          <datalist id="as-submodels"></datalist>
           <details ${bridge.reachable ? '' : 'open'}><summary class="small muted">怎麼啟動 ChatGPT 橋接器？</summary>
             <ol class="small steps">
-              <li>電腦安裝 <a href="https://nodejs.org/" target="_blank" rel="noopener">Node.js</a>（18 以上）。</li>
+              <li>電腦安裝 <a href="https://nodejs.org/" target="_blank" rel="noopener">Node.js</a>（22 以上）。</li>
               <li>下載這個 repo（<a href="https://github.com/pcpcchen-coder/HealthReport/archive/refs/heads/main.zip" target="_blank" rel="noopener">ZIP</a> 或 git clone），在資料夾裡執行：<code>node bridge/chatgpt-bridge.mjs</code></li>
               <li>會自動打開 <code>http://127.0.0.1:1455/</code>，在那裡按「登入 ChatGPT」，用你的 ChatGPT 帳號授權。</li>
             </ol>
-            <p class="small muted">OpenAI 規定訂閱登入只能回到你自己電腦上的程式，token 也不能放在瀏覽器裡，所以需要這個小橋接器（token 存在 <code>~/.healthscan/</code>）。橋接器要開著助理才能用；手機請改用 API 金鑰模式。</p>
+            <p class="small muted">登入方式與 AIOS 相同（ChatGPT／Codex 登入）：登入只能回到你電腦上的 127.0.0.1:1455，token 也不放在瀏覽器裡，所以需要這個小橋接器（token 存在 <code>~/.healthscan/codex.json</code>）。橋接器要開著助理才能用；手機請改用 API 金鑰模式。</p>
             <label>橋接器位址 <input id="as-bridge-url" value="${esc(st.bridgeUrl)}"></label>
           </details>
         </div>
@@ -456,10 +475,9 @@ export function initAgent(ctx) {
         <label>語音引擎 <select id="as-engine">
           <option value="live" ${st.voiceEngine !== 'browser' ? 'selected' : ''}>GPT-Live 全雙工語音（實驗，用訂閱額度）</option>
           <option value="browser" ${st.voiceEngine === 'browser' ? 'selected' : ''}>瀏覽器語音辨識＋朗讀</option></select></label>
-        <div class="row"><label>GPT-Live 模型 <input id="as-live-model" list="as-live-models" value="${esc(st.liveModel)}"></label>
+        <div class="row"><label>語音模型 <input id="as-live-model" value="${esc(st.liveModel)}" placeholder="預設（${LIVE_MODEL}）" spellcheck="false"></label>
           <label>聲音 <select id="as-live-voice"><option value="">預設</option>${LIVE_VOICES.map((v) => `<option ${v === st.liveVoice ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
-        <datalist id="as-live-models"><option value="gpt-live-1.1"><option value="gpt-live-1"></datalist>
-        <p class="small muted">GPT-Live 可以邊聽邊說、隨時打斷；查資料與工具由「${esc(currentModel())}」在後端處理。若你的訂閱不能用 GPT-Live，會自動改用瀏覽器語音。</p>` : `
+        <p class="small muted">GPT-Live 可以邊聽邊說、隨時打斷；查資料、記錄飲食運動等由「${esc(currentModel())}」加上健康工具處理後再念給你聽。語音模型建議留空（伺服器可能拒絕指定模型）。若不能用，會自動改用瀏覽器語音。</p>` : `
         <p class="small muted">API 金鑰模式：使用 OpenAI Realtime 即時語音，可以隨時打斷。</p>
         <label id="as-voice-wrap">聲音 <select id="as-voice">${VOICES.map((v) => `<option ${v === st.voice ? 'selected' : ''}>${v}</option>`).join('')}</select></label>`}
       </section>
@@ -504,7 +522,16 @@ export function initAgent(ctx) {
         if (sub) { await checkBridge(); paintBridge(); }
         const ids = await listModels();
         r.innerHTML = `<span style="color:var(--normal)">✓ 連線成功${sub ? `（${ids.length} 個模型可用）` : ''}</span>`;
-        if (sub) { fillSubModels(ids); return; }
+        if (sub) {
+          fillSubModels(ids);
+          r.insertAdjacentHTML('beforeend', '<br><span class="muted">測試模型回應中…</span>');
+          await runAgent([{ role: 'system', content: '只回覆「OK」兩個字。' }, { role: 'user', content: 'ping' }], [], {});
+          const m = load().settings.subModel;
+          r.innerHTML = `<span style="color:var(--normal)">✓ 連線成功，模型 <b>${esc(m)}</b> 可以使用</span>`;
+          if ($('#as-submodel') && !$('#as-submodel').value) $('#as-submodel').placeholder = `自動（目前：${m}）`;
+          renderToday();
+          return;
+        }
         const chat = ids.filter((i) => /^(gpt|o\d|chatgpt)/.test(i) && !/realtime|audio|transcribe|tts|image|search|embedding/.test(i));
         if (chat.length) $('#as-models').innerHTML = chat.map((m) => `<option value="${m}">`).join('');
         const rt = ids.filter((i) => /realtime/.test(i));
@@ -533,11 +560,14 @@ export function initAgent(ctx) {
     const v = (id) => $(id)?.value.trim();
     Object.assign(s.settings, {
       provider: $('[name="as-prov"]:checked')?.value || 'chatgpt',
-      voiceEngine: $('#as-engine') ? $('#as-engine').value : s.settings.voiceEngine, liveModel: v('#as-live-model') || s.settings.liveModel, liveVoice: $('#as-live-voice') ? $('#as-live-voice').value : s.settings.liveVoice, bridgeUrl: v('#as-bridge-url') || s.settings.bridgeUrl, subModel: $('#as-submodel') ? $('#as-submodel').value : s.settings.subModel,
+      voiceEngine: $('#as-engine') ? $('#as-engine').value : s.settings.voiceEngine, liveModel: $('#as-live-model') ? v('#as-live-model') : s.settings.liveModel, liveVoice: $('#as-live-voice') ? $('#as-live-voice').value : s.settings.liveVoice, bridgeUrl: v('#as-bridge-url') || s.settings.bridgeUrl, 
       consent: $('#as-consent').checked, apiKey: v('#as-key'), model: v('#as-model') || 'gpt-5-mini', realtimeModel: v('#as-rt') || 'gpt-realtime',
       baseUrl: v('#as-base') || 'https://api.openai.com/v1', voice: v('#as-voice') || s.settings.voice, interval: +v('#as-int'), quietStart: +v('#as-qs'), quietEnd: +v('#as-qe'), notify: $('#as-notify').checked,
     });
     for (const k of ['diet', 'allergies', 'dislikes', 'goals', 'notes']) s.prefs[k] = v(`#ap-${k}`);
+    // 模型欄留空＝自動：保留自動找到的模型；有填就以使用者為準
+    const sm = $('#as-submodel')?.value.trim();
+    if (sm != null && (sm || !s.settings.subModelAuto)) Object.assign(s.settings, { subModel: sm, subModelAuto: false });
     save();
     renderToday();
   }
@@ -551,17 +581,21 @@ export function initAgent(ctx) {
     else if (!bridge.reachable) {
       el.innerHTML = `<span class="bad">● 找不到橋接器</span>：請在電腦執行 <code>node bridge/chatgpt-bridge.mjs</code>${onPages ? `，然後改用 <a href="${esc(bridgeBase())}/" target="_blank" rel="noopener">${esc(bridgeBase())}/</a> 開啟（最穩定；資料可用「匯出 / 匯入」搬過去）` : ''}。`;
     } else if (!bridge.signedIn) el.innerHTML = '<span class="warn">● 橋接器已連線</span>，尚未登入 ChatGPT。';
-    else el.innerHTML = `<span class="ok">● 已連接 ChatGPT</span>${bridge.email ? `：${esc(bridge.email)}` : ''}`;
+    else el.innerHTML = `<span class="ok">● 已連接 ChatGPT</span>${bridge.email ? `：${esc(bridge.email)}` : ''}${bridge.plan ? `（${esc(bridge.plan)}）` : ''}`;
+    if (bridge.reachable && (bridge.version || 1) < 2) el.innerHTML += '<br><span class="warn">⚠ 橋接器是舊版：請更新 repo（git pull 或重新下載 ZIP）後重新執行，並重新登入一次。</span>';
+    else if (bridge.reachable && !bridge.signedIn && bridge.error) el.innerHTML += `<br><span class="bad">${esc(bridge.error)}</span>`;
     if ($('#as-logout')) $('#as-logout').hidden = !bridge.signedIn;
     if ($('#as-login')) $('#as-login').textContent = bridge.signedIn ? '重新登入' : '登入 ChatGPT';
     renderToday();
-    if (bridge.signedIn && $('#as-submodel')?.options.length <= 2) listModels().then(fillSubModels).catch(() => {});
+    if (bridge.signedIn && !modelsLoaded) { modelsLoaded = true; listModels().then(fillSubModels).catch(() => {}); }
   }
+  let modelsLoaded = false;
   function fillSubModels(ids) {
-    const sel = $('#as-submodel');
-    if (!sel) return;
-    const cur = load().settings.subModel;
-    sel.innerHTML = `<option value="">自動（第一個可用的）</option>${ids.map((i) => `<option ${i === cur ? 'selected' : ''}>${esc(i)}</option>`).join('')}`;
+    const dl = $('#as-submodels');
+    if (!dl) return;
+    dl.innerHTML = ids.map((m) => `<option value="${esc(m)}">`).join('');
+    const r = $('#as-test-r');
+    if (r && !ids.length) r.innerHTML = '<span style="color:var(--watch)">⚠ ChatGPT 沒有回傳模型清單，請在「模型」欄自己輸入模型名稱。</span>';
   }
   let loginTimer;
   function watchLogin() {

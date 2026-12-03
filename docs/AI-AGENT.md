@@ -74,41 +74,53 @@ flowchart LR
 
 `gpt-5-mini` 每次巡檢約 3–5k tokens 輸入、300 tokens 輸出，每次不到 NT$0.1；每天 16 次（扣掉勿擾）約 NT$1–2。即時語音依通話分鐘計費，比文字貴不少，適合需要時再用。
 
-## 2.5 用 ChatGPT 訂閱登入（Sign in with ChatGPT）
+## 2.5 用 ChatGPT 訂閱（做法同 AIOS / Nous）
 
-OpenAI 在 2026 年 9 月開放「Sign in with ChatGPT」：Plus / Pro 使用者可以授權其他 App 使用自己的方案額度。開源 App 可以自行註冊（不用申請），所以 HEALTH//SCAN 預設走這條路，不需要 API 金鑰。
+HEALTH//SCAN 預設用你的 ChatGPT Plus / Pro 方案額度，不需要 API 金鑰。做法完全比照 [pcpcchen-coder/AIOS](https://github.com/pcpcchen-coder/AIOS) 的 `prototype/ambient-shell/server/codex-auth.ts`、`codex-responses.ts`、`live-route.ts`：
 
-依官方規定（[developers.openai.com/siwc](https://developers.openai.com/siwc)）：
+> 早期版本用的是 Sign in with ChatGPT（`dynamic_agent_client` ＋ `api.openai.com/v1`），登入會成功，但帳號拿不到可用模型。現在改走 Codex 介面：文字推論與即時語音都算 ChatGPT 方案的 Codex 額度。
 
-- OAuth 回呼只能是本機 `http://127.0.0.1:<port>/auth/callback`，必須用 PKCE（S256）。
-- token 不能存在瀏覽器，要放在本機受保護的檔案。
-- 只能呼叫 `POST /v1/responses`（`store:false`、`stream:true`，每次送完整上下文，不能用 `previous_response_id`）與 `GET /v1/models`；不支援音訊輸入，所以沒有 Realtime 語音。
-
-因此加了一個零依賴的本機程式 `bridge/chatgpt-bridge.mjs`：
+| 項目 | 內容 |
+|---|---|
+| 登入 | `auth.openai.com/oauth/authorize`，client `app_EMoamEEZ73f0CkXaXp7hrann`（Codex 的公開 client），PKCE S256，scope `openid profile email offline_access`，`codex_cli_simplified_flow=true`、`id_token_add_organizations=true`、`originator=healthscan` |
+| 回呼 | `http://127.0.0.1:1455/auth/callback`（Codex 的白名單只有 1455 / 1457，所以橋接器預設 1455） |
+| 帳號 | 從 token 的 `https://api.openai.com/auth` claim 取 `chatgpt_account_id` 與方案；沒有帳號 ID 就拒絕 |
+| 推論 | `POST chatgpt.com/backend-api/codex/responses`，標頭 `Authorization`、`chatgpt-account-id`、`originator: healthscan`、`OpenAI-Beta: responses=experimental`；`store:false`、`stream:true`、`include:["reasoning.encrypted_content"]`、扁平 function 工具（`strict:false`）、`parallel_tool_calls:false` |
+| 模型 | `GET …/codex/models?client_version=0.162.1`，取 `visibility=list` 中 `priority` 最小的（不寫死模型）；設定裡也可以手動輸入 |
+| 即時語音 | `POST chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas`，標頭加 `OpenAI-Alpha: quicksilver=v2` 與 `session-id` / `thread-id` / `x-session-id`；內容 `{sdp, session:{instructions, audio:{output:{voice}}, delegation:{type:"client"}}}`，回應本文是 answer SDP，通話 ID 取自 `Location`（`rtc_…`） |
+| sideband | 橋接器用同樣的標頭連 `wss://api.openai.com/v1/live/{callId}`，再用 SSE 轉給網頁；網頁要送的事件經 `POST /v1/live/{id}/send` 轉上去（只允許 `delegation.context.append`、`session.context.append`、`session.close`） |
+| 額度用完 | HTTP 429 或 `usage_limit_reached` / `usage_not_included` / `rate_limit_exceeded`，依 `resets_at` 顯示「約 N 分鐘後重置」 |
 
 ```mermaid
 sequenceDiagram
-  participant U as 使用者瀏覽器（127.0.0.1:1455）
+  participant U as 網頁（127.0.0.1:1455）
   participant B as 橋接器（你的電腦）
   participant A as auth.openai.com
-  participant O as api.openai.com
+  participant C as chatgpt.com/backend-api/codex
+  participant S as api.openai.com/v1/live（sideband）
   U->>B: 按「登入 ChatGPT」→ /auth/login
-  B->>A: authorize（dynamic_agent_client、PKCE、scope 含 chatgpt.tokens.use.direct）
-  A->>B: /auth/callback?code&client_id=oaiapp_…
-  B->>A: token（code + verifier）→ access / refresh token，存 ~/.healthscan/chatgpt.json（0600）
-  U->>B: POST /v1/responses（工具定義、完整對話）
-  B->>O: 加上 Bearer token、強制 store:false / stream:true
-  O-->>U: SSE 串流（文字、function_call）
+  B->>A: /oauth/authorize（Codex client、PKCE）
+  A->>B: /auth/callback?code
+  B->>A: /oauth/token → access / refresh token，存 ~/.healthscan/codex.json（0600）
+  U->>B: POST /v1/responses（工具、完整對話）
+  B->>C: /responses（Bearer＋chatgpt-account-id）
+  C-->>U: SSE 串流（文字、function_call）
+  U->>B: POST /v1/live/sessions（WebRTC offer）
+  B->>C: /realtime/calls → answer SDP＋通話 ID
+  B->>S: 開 sideband（WebSocket）
+  U-->>C: 聲音直接走 WebRTC
+  S-->>B: delegation.created（語音模型交辦）
+  B-->>U: SSE 轉送
+  U->>B: ChatGPT＋健康工具處理後 POST /v1/live/{id}/send
+  B->>S: delegation.context.append（speakable，每段 ≤500 bytes）→ 語音模型念出
 ```
 
-- **自動續期**：access token 1 小時，到期前自動用 refresh token 換新；refresh token 30 天、每次換新都會延長。
-- **安全**：只聽 127.0.0.1；只接受本機與 GitHub Pages 網站的來源（CORS + Private Network Access），其他網站不能用你的額度；檢查 Host 防 DNS rebinding；只轉送兩個 API。
+- **語音分工**：`gpt-live-1-codex` 自己沒有工具（`delegation.type = client`）。要查健檢、記錄飲食運動、標示器官或給建議時，它會送出 `delegation.created`，網頁用 ChatGPT（Codex Responses）加上 10 個健康工具處理，結果以 `speakable` 頻道送回，再由語音模型用口語念出。逐字稿來自 frameless 事件（`input_transcript.added`、`output_transcript.added`、`turn.done`），資料通道與 sideband 都會送，網頁會去重。語音模型預設不送 `session.model`（伺服器可能拒絕），聲音可選 arbor、breeze、cove、ember、juniper、maple、sol、spruce、vale。
+- **退回**：即時語音不能用（403、額度用完、sideband 接不上）時，會顯示原因並改用瀏覽器語音辨識加朗讀。
+- **自動續期**：剩不到 5 分鐘就先用 refresh token 換新（refresh token 會輪替，先寫檔）；上游回 401 會更新一次再重試。
+- **安全**：只聽 127.0.0.1；只接受本機與 GitHub Pages 網站的來源（CORS 加 Private Network Access），其他網站不能用你的額度；檢查 Host 防 DNS rebinding；`/v1` 只轉送模型清單、推論與即時語音；token 不進瀏覽器、不寫 log（錯誤訊息會遮掉 JWT 與 Bearer）。登出會到 `/oauth/revoke` 撤銷 refresh token 並刪除本機憑證。
 - **網站**：橋接器同時提供整個網站（`http://127.0.0.1:1455/`），同源最穩定；GitHub Pages 版也能連，但部分瀏覽器會擋 https 網頁連本機 http。
-- **工具呼叫**：依官方建議把 10 個健康工具包在 `namespace`（health）裡；若伺服器回 400 不支援，自動改用一般 function 工具。推理項目用 `reasoning.encrypted_content` 原樣送回。
-- **語音（GPT-Live，實驗）**：訂閱模式預設先試 GPT-Live 全雙工語音（`gpt-live-1.1`，不行再試 `gpt-live-1`）。瀏覽器建立 WebRTC offer，橋接器用訂閱 token 呼叫 `POST /v1/live/sessions`（`transport: webrtc`）拿回 SDP answer，之後語音直接在瀏覽器與 OpenAI 之間傳。GPT-Live 只負責聽與說；查資料、記錄、標示器官交給 `delegation`（Responses 模型＝訂閱模式選的模型），自訂工具由瀏覽器執行後用 `response.item.create` ＋ `response.create` 送回。逐字稿來自 `session.input_transcript.delta` / `session.output_transcript.delta`。
-  - OpenAI 的 Sign in with ChatGPT 文件沒有寫訂閱 token 能不能用 Live API；若伺服器拒絕（例如 `subscription_sharing_route_not_supported`），畫面會顯示原因並自動改用下一種。
-- **語音（瀏覽器）**：瀏覽器語音辨識（zh-TW）→ ChatGPT（含工具）→ 語音合成逐句朗讀（邊串流邊念）；點光球可打斷。API 金鑰模式仍用 Realtime。
-- **額度**：Plus 有 5 小時用量上限（與其他 App 共用），另外可以在 ChatGPT 設定每個 App 的每週上限；用完時助理會顯示中文說明。
+- **需求**：Node.js 22 以上（sideband 用內建的 WebSocket，不必安裝套件）。
 
 ## 3. 第二階段（規劃）：網頁沒開也會巡檢
 
