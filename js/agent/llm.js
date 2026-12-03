@@ -1,5 +1,5 @@
 // 與 ChatGPT 對話：
-//  - 'chatgpt'：ChatGPT 訂閱（Sign in with ChatGPT），經由本機橋接器呼叫 Responses API（store:false、stream:true、無狀態）
+//  - 'chatgpt'：ChatGPT 訂閱（Codex 登入，同 AIOS），經由本機橋接器呼叫 chatgpt.com/backend-api/codex/responses（store:false、stream:true、無狀態）
 //  - 'apikey'：OpenAI API 金鑰，呼叫 Chat Completions
 // 兩者都支援串流與工具呼叫迴圈。
 import { load, save, bridge } from './store.js?v=dev';
@@ -20,12 +20,10 @@ function headers(extra = {}) {
 
 const SUB_ERR = {
   not_signed_in: '尚未登入 ChatGPT，請到 ⚙ 設定按「登入 ChatGPT」。',
-  subscription_sharing_usage_limit_exceeded: '你的 ChatGPT 方案用量已達上限（或這個 App 的每週上限），請稍後再試，或到 ChatGPT 設定調高上限。',
-  subscription_sharing_usage_unavailable: 'ChatGPT 方案用量暫時無法使用，請稍後再試。',
-  subscription_sharing_user_not_eligible: '這個 ChatGPT 帳號不能在其他 App 使用方案額度（需要 Plus 或 Pro）。',
-  subscription_sharing_invalid_user: 'ChatGPT 登入已失效，請重新登入。',
-  subscription_sharing_user_unavailable: 'ChatGPT 帳號暫時無法使用，請稍後再試。',
-  subscription_sharing_route_not_supported: '這個功能不支援用 ChatGPT 訂閱額度。',
+  usage_limit_reached: null, // 橋接器已附上重置時間，直接顯示
+  usage_not_included: '你的 ChatGPT 方案不包含這項用量（需要 Plus 或 Pro）。',
+  no_model: '取不到可用的模型，請到 ⚙ 設定的「模型」欄輸入模型名稱。',
+  model_rejected: null,
 };
 
 async function failText(res) {
@@ -37,7 +35,8 @@ async function failText(res) {
     msg = j.error?.message || j.detail || (typeof j.error === 'string' ? j.error : msg);
   } catch (e) { /* ignore */ }
   if (SUB_ERR[code]) msg = SUB_ERR[code];
-  else if (res.status === 401) msg = provider() === 'chatgpt' ? SUB_ERR.subscription_sharing_invalid_user : 'API 金鑰無效或已過期（401）。請到 ⚙ 設定重新輸入。';
+  else if (code in SUB_ERR) { /* 用伺服器的說明 */ }
+  else if (res.status === 401) msg = provider() === 'chatgpt' ? 'ChatGPT 登入已失效，請到 ⚙ 設定重新登入。' : 'API 金鑰無效或已過期（401）。請到 ⚙ 設定重新輸入。';
   else if (res.status === 429) msg = `額度不足或請求太頻繁（429）：${msg}`;
   const e = new ApiError(msg);
   Object.assign(e, { status: res.status, code, param });
@@ -49,7 +48,7 @@ export async function checkBridge() {
   try {
     const r = await fetch(`${bridgeBase()}/auth/status`, { cache: 'no-store' });
     const j = await r.json();
-    Object.assign(bridge, { reachable: j.bridge === 'healthscan-chatgpt', signedIn: !!j.signedIn, email: j.email, checked: true });
+    Object.assign(bridge, { reachable: j.bridge === 'healthscan-chatgpt', version: j.version || 1, signedIn: !!j.signedIn, email: j.email, plan: j.plan || null, error: j.error || null, checked: true });
   } catch (e) {
     Object.assign(bridge, { reachable: false, signedIn: false, email: null, checked: true });
   }
@@ -68,26 +67,16 @@ export async function listModels() {
   return provider() === 'chatgpt' ? ids : ids.sort();
 }
 
-// 訂閱模式：沒指定模型時自動挑第一個可用的
+// 訂閱模式：沒指定模型時用 Codex 模型清單中優先順序最高的（同 AIOS：不寫死模型）
 export async function subModel() {
   const s = load().settings;
   if (s.subModel) return s.subModel;
-  let ids = [];
-  try { ids = await listModels(); } catch (e) { if (e.status === 401) throw e; }
-  const pick = ids.find((i) => !/realtime|live|audio|transcribe|tts|image|embedding|moderation/.test(i)) || ids[0];
-  if (pick) { s.subModel = pick; s.subModelAuto = true; save(); return pick; }
-  // 拿不到清單：依序試官方文件範例中的模型（成功後記住）
-  const next = FALLBACK_MODELS.find((m) => !triedModels.has(m));
-  if (!next) { triedModels.clear(); throw new ApiError('取不到可用的模型。請到 ⚙ 設定的「模型」欄直接輸入模型名稱，並把橋接器視窗中「模型清單」那一行截圖回報。'); }
-  autoModel = next;
-  return next;
+  const ids = await listModels();
+  if (!ids.length) throw new ApiError(SUB_ERR.no_model);
+  Object.assign(s, { subModel: ids[0], subModelAuto: true });
+  save();
+  return ids[0];
 }
-export const FALLBACK_MODELS = ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5'];
-const triedModels = new Set();
-let autoModel = null;
-// 自動猜測的模型成功 → 記住；失敗 → 換下一個
-function modelWorked() { if (autoModel) { Object.assign(load().settings, { subModel: autoModel, subModelAuto: true }); save(); autoModel = null; } }
-function modelFailed() { if (autoModel) { triedModels.add(autoModel); autoModel = null; return true; } return false; }
 export const currentModel = () => (provider() === 'chatgpt' ? load().settings.subModel || '自動' : load().settings.model);
 
 // SSE 逐行讀取
@@ -153,34 +142,25 @@ async function runChat(messages, tools, { onDelta, onTool, signal, maxSteps }) {
   return { text: '' };
 }
 
-// ───── Responses API（ChatGPT 訂閱模式，無狀態：每次送完整 input） ─────
-// 官方建議把自訂工具放在 namespace 裡；若伺服器不接受，自動改用一般的 function 工具。
-const NS = 'health';
-let toolForm = 'namespace';
-let useInclude = true;
-const fnDefs = (tools) => tools.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters }));
-const toolField = (tools) => (toolForm === 'namespace'
-  ? [{ type: 'namespace', name: NS, description: 'HEALTH//SCAN 健康資料與操作工具', tools: fnDefs(tools) }]
-  : fnDefs(tools));
-const plainName = (n) => String(n || '').replace(new RegExp(`^${NS}[.:/_]+`), '');
+// ───── Codex Responses（ChatGPT 訂閱模式，無狀態：每次送完整 input） ─────
+// 工具用扁平的 function（strict:false），一次一個工具呼叫（同 AIOS codex-responses.ts）。
+const fnDefs = (tools) => tools.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters, strict: false }));
+const toWire = (m) => (m.role === 'assistant'
+  ? { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: String(m.content || '') }] }
+  : { type: 'message', role: 'user', content: [{ type: 'input_text', text: String(m.content || '') }] });
 
 async function responsesOnce(instructions, input, tools, { onDelta, signal }) {
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const body = { model: await subModel(), instructions, input, store: false, stream: true };
-    if (tools?.length) body.tools = toolField(tools);
-    if (useInclude) body.include = ['reasoning.encrypted_content'];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const body = { model: await subModel(), instructions, input, include: ['reasoning.encrypted_content'] };
+    if (tools?.length) Object.assign(body, { tools: fnDefs(tools), tool_choice: 'auto', parallel_tool_calls: false });
     const res = await fetch(`${base()}/responses`, { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!res.ok) {
       const e = await failText(res);
-      // 不支援的參數：拿掉後重試
-      if (res.status === 400 && useInclude && /include|reasoning/.test(e.param + e.message)) { useInclude = false; continue; }
-      if (res.status === 400 && tools?.length && toolForm === 'namespace' && /tool|namespace/.test(e.param + e.message)) { toolForm = 'function'; continue; }
-      const modelErr = res.status === 404 || /model/i.test(`${e.param} ${e.code}`) || /model/i.test(e.message) && res.status === 400;
-      if (modelErr && modelFailed()) continue; // 自動猜的模型不行，換下一個
-      if (modelErr) { load().settings.subModel = ''; save(); }
+      // 自動選的模型被拒絕：清掉、重查清單再試一次
+      const modelErr = res.status === 404 || (res.status === 400 && /model/i.test(`${e.param} ${e.code} ${e.message}`));
+      if (modelErr && load().settings.subModelAuto && attempt === 0) { load().settings.subModel = ''; save(); continue; }
       throw e;
     }
-    modelWorked();
     let text = '';
     const items = [];
     for await (const ev of sse(res)) {
@@ -199,12 +179,12 @@ async function responsesOnce(instructions, input, tools, { onDelta, signal }) {
     if (!text) text = items.filter((i) => i.type === 'message').flatMap((i) => i.content || []).map((c) => c.text || '').join('');
     return { text, items };
   }
-  throw new ApiError('請求格式不被接受');
+  throw new ApiError('模型不接受這個請求');
 }
 
 async function runResponses(messages, tools, { onDelta, onTool, signal, maxSteps }) {
   const instructions = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
-  const input = messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role, content: m.content }));
+  const input = messages.filter((m) => m.role !== 'system').map(toWire);
   for (let step = 0; step < maxSteps; step++) {
     const { text, items } = await responsesOnce(instructions, input, step === maxSteps - 1 ? null : tools, { onDelta, signal });
     const calls = items.filter((i) => i.type === 'function_call');
@@ -217,7 +197,7 @@ async function runResponses(messages, tools, { onDelta, onTool, signal, maxSteps
       input.push(rest);
     }
     for (const c of calls) {
-      const name = plainName(c.name);
+      const name = String(c.name || '');
       onTool?.(name, c.arguments, null);
       const result = await runTool(tools, name, c.arguments);
       onTool?.(name, c.arguments, result);

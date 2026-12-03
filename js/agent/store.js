@@ -7,7 +7,7 @@ export const DEFAULTS = {
     bridgeUrl: 'http://127.0.0.1:1455',
     subModel: '', // 訂閱模式使用的模型；空白 = 自動選第一個可用的
     voiceEngine: 'live', // 訂閱模式的語音：'live' = GPT-Live（實驗）；'browser' = 瀏覽器語音辨識＋朗讀
-    liveModel: 'gpt-live-1.1',
+    liveModel: '', // 空白 = 預設（gpt-live-1-codex，同 AIOS 不送 session.model）
     liveVoice: '', // 空白 = 預設聲音
     apiKey: '',
     baseUrl: 'https://api.openai.com/v1',
@@ -41,6 +41,14 @@ export function load() {
     }
     // 舊版只有 API 金鑰模式：已經填過金鑰的人維持原本的連線方式
     if (raw.settings && !raw.settings.provider && raw.settings.apiKey) cache.settings.provider = 'apikey';
+    // 改用 Codex 登入（同 AIOS）：舊版的語音模型／聲音與自動猜的模型不再適用
+    const st = cache.settings;
+    if (!st.codexMigrated) {
+      if (/^gpt-live-1(\.1)?$/.test(st.liveModel)) st.liveModel = '';
+      if (!['arbor', 'breeze', 'cove', 'ember', 'juniper', 'maple', 'sol', 'spruce', 'vale'].includes(st.liveVoice)) st.liveVoice = '';
+      if (st.subModelAuto) st.subModel = '';
+      st.codexMigrated = true;
+    }
   }
   return cache;
 }
