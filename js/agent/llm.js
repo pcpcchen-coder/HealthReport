@@ -72,13 +72,22 @@ export async function listModels() {
 export async function subModel() {
   const s = load().settings;
   if (s.subModel) return s.subModel;
-  const ids = await listModels();
-  const pick = ids.find((i) => !/realtime|audio|transcribe|tts|image|embedding|moderation/.test(i)) || ids[0];
-  if (!pick) throw new ApiError('這個 ChatGPT 帳號沒有可用的模型');
-  s.subModel = pick;
-  save();
-  return pick;
+  let ids = [];
+  try { ids = await listModels(); } catch (e) { if (e.status === 401) throw e; }
+  const pick = ids.find((i) => !/realtime|live|audio|transcribe|tts|image|embedding|moderation/.test(i)) || ids[0];
+  if (pick) { s.subModel = pick; s.subModelAuto = true; save(); return pick; }
+  // 拿不到清單：依序試官方文件範例中的模型（成功後記住）
+  const next = FALLBACK_MODELS.find((m) => !triedModels.has(m));
+  if (!next) { triedModels.clear(); throw new ApiError('取不到可用的模型。請到 ⚙ 設定的「模型」欄直接輸入模型名稱，並把橋接器視窗中「模型清單」那一行截圖回報。'); }
+  autoModel = next;
+  return next;
 }
+export const FALLBACK_MODELS = ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5'];
+const triedModels = new Set();
+let autoModel = null;
+// 自動猜測的模型成功 → 記住；失敗 → 換下一個
+function modelWorked() { if (autoModel) { Object.assign(load().settings, { subModel: autoModel, subModelAuto: true }); save(); autoModel = null; } }
+function modelFailed() { if (autoModel) { triedModels.add(autoModel); autoModel = null; return true; } return false; }
 export const currentModel = () => (provider() === 'chatgpt' ? load().settings.subModel || '自動' : load().settings.model);
 
 // SSE 逐行讀取
@@ -156,7 +165,7 @@ const toolField = (tools) => (toolForm === 'namespace'
 const plainName = (n) => String(n || '').replace(new RegExp(`^${NS}[.:/_]+`), '');
 
 async function responsesOnce(instructions, input, tools, { onDelta, signal }) {
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 10; attempt++) {
     const body = { model: await subModel(), instructions, input, store: false, stream: true };
     if (tools?.length) body.tools = toolField(tools);
     if (useInclude) body.include = ['reasoning.encrypted_content'];
@@ -166,9 +175,12 @@ async function responsesOnce(instructions, input, tools, { onDelta, signal }) {
       // 不支援的參數：拿掉後重試
       if (res.status === 400 && useInclude && /include|reasoning/.test(e.param + e.message)) { useInclude = false; continue; }
       if (res.status === 400 && tools?.length && toolForm === 'namespace' && /tool|namespace/.test(e.param + e.message)) { toolForm = 'function'; continue; }
-      if (res.status === 404 || /model/.test(e.param)) { load().settings.subModel = ''; save(); }
+      const modelErr = res.status === 404 || /model/i.test(`${e.param} ${e.code}`) || /model/i.test(e.message) && res.status === 400;
+      if (modelErr && modelFailed()) continue; // 自動猜的模型不行，換下一個
+      if (modelErr) { load().settings.subModel = ''; save(); }
       throw e;
     }
+    modelWorked();
     let text = '';
     const items = [];
     for await (const ev of sse(res)) {

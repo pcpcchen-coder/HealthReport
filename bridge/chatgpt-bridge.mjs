@@ -209,9 +209,23 @@ async function proxy(req, res, u) {
   const up = await fetch(`${API_BASE}${u.pathname.slice(3)}${u.search}`, {
     method: req.method, body, headers: { Authorization: `Bearer ${tok}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
   });
-  if (u.pathname === '/v1/models' && up.ok) {
-    const j = await up.json();
-    return json(res, 200, { ...j, data: (j.data || []).filter((m) => m.visibility == null || m.visibility === 'list') });
+  if (u.pathname === '/v1/models') {
+    const txt = await up.text();
+    let j = {};
+    try { j = JSON.parse(txt); } catch { /* 非 JSON */ }
+    if (!up.ok) {
+      log(`取得模型清單失敗：HTTP ${up.status} ${txt.slice(0, 200)}`);
+      res.writeHead(up.status, { 'Content-Type': 'application/json' });
+      return res.end(txt);
+    }
+    // 相容不同的回傳格式：data / models / items，欄位 id / slug / name / model
+    const raw = [j.data, j.models, j.items, Array.isArray(j) ? j : null].find(Array.isArray) || [];
+    const all = raw.map((m) => (typeof m === 'string' ? { id: m } : { ...m, id: m.id || m.slug || m.model || m.name })).filter((m) => m.id);
+    const listed = all.filter((m) => m.visibility == null || m.visibility === 'list');
+    const data = listed.length ? listed : all;
+    log(`模型清單：回傳 ${raw.length} 個，可用 ${data.length} 個${data.length ? `（${data.slice(0, 6).map((m) => m.id).join('、')}${data.length > 6 ? '…' : ''}）` : ''}`);
+    if (!data.length) log(`  ↳ 原始回應（前 300 字）：${txt.slice(0, 300)}`);
+    return json(res, 200, { object: 'list', data });
   }
   if (u.pathname === '/v1/live/sessions') {
     const txt = await up.text();

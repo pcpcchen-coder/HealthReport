@@ -1,7 +1,7 @@
 // AI 健康助理：對話面板、設定、每小時巡檢、即時語音
 import { load, save, wipe, ready, bridge } from './store.js?v=dev';
 import { buildTools, snapshot, mealSlot } from './tools.js?v=dev';
-import { runAgent, listModels, checkBridge, bridgeLogout, bridgeBase, currentModel, subModel } from './llm.js?v=dev';
+import { runAgent, listModels, checkBridge, bridgeLogout, bridgeBase, currentModel, subModel, FALLBACK_MODELS } from './llm.js?v=dev';
 import { LiveSession } from './live.js?v=dev';
 import { VoiceSession } from './realtime.js?v=dev';
 import { BrowserVoice, browserVoiceSupported } from './webvoice.js?v=dev';
@@ -426,7 +426,8 @@ export function initAgent(ctx) {
         <div id="as-sub" ${sub ? '' : 'hidden'}>
           <div class="bridge-status" id="as-bridge">檢查橋接器中…</div>
           <div class="row wrap"><button class="btn primary" id="as-login">登入 ChatGPT</button><button class="btn" id="as-recheck">重新檢查</button><button class="btn ghost" id="as-logout" hidden>登出</button></div>
-          <label>模型 <select id="as-submodel"><option value="">自動（第一個可用的）</option>${st.subModel ? `<option selected>${esc(st.subModel)}</option>` : ''}</select></label>
+          <label>模型（留空＝自動）<input id="as-submodel" list="as-submodels" value="${st.subModelAuto ? '' : esc(st.subModel)}" placeholder="${st.subModelAuto && st.subModel ? `自動（目前：${esc(st.subModel)}）` : '自動'}" spellcheck="false"></label>
+          <datalist id="as-submodels">${FALLBACK_MODELS.map((m) => `<option value="${m}">`).join('')}</datalist>
           <details ${bridge.reachable ? '' : 'open'}><summary class="small muted">怎麼啟動 ChatGPT 橋接器？</summary>
             <ol class="small steps">
               <li>電腦安裝 <a href="https://nodejs.org/" target="_blank" rel="noopener">Node.js</a>（18 以上）。</li>
@@ -504,7 +505,16 @@ export function initAgent(ctx) {
         if (sub) { await checkBridge(); paintBridge(); }
         const ids = await listModels();
         r.innerHTML = `<span style="color:var(--normal)">✓ 連線成功${sub ? `（${ids.length} 個模型可用）` : ''}</span>`;
-        if (sub) { fillSubModels(ids); return; }
+        if (sub) {
+          fillSubModels(ids);
+          r.insertAdjacentHTML('beforeend', '<br><span class="muted">測試模型回應中…</span>');
+          await runAgent([{ role: 'system', content: '只回覆「OK」兩個字。' }, { role: 'user', content: 'ping' }], [], {});
+          const m = load().settings.subModel;
+          r.innerHTML = `<span style="color:var(--normal)">✓ 連線成功，模型 <b>${esc(m)}</b> 可以使用</span>`;
+          if ($('#as-submodel') && !$('#as-submodel').value) $('#as-submodel').placeholder = `自動（目前：${m}）`;
+          renderToday();
+          return;
+        }
         const chat = ids.filter((i) => /^(gpt|o\d|chatgpt)/.test(i) && !/realtime|audio|transcribe|tts|image|search|embedding/.test(i));
         if (chat.length) $('#as-models').innerHTML = chat.map((m) => `<option value="${m}">`).join('');
         const rt = ids.filter((i) => /realtime/.test(i));
@@ -533,11 +543,14 @@ export function initAgent(ctx) {
     const v = (id) => $(id)?.value.trim();
     Object.assign(s.settings, {
       provider: $('[name="as-prov"]:checked')?.value || 'chatgpt',
-      voiceEngine: $('#as-engine') ? $('#as-engine').value : s.settings.voiceEngine, liveModel: v('#as-live-model') || s.settings.liveModel, liveVoice: $('#as-live-voice') ? $('#as-live-voice').value : s.settings.liveVoice, bridgeUrl: v('#as-bridge-url') || s.settings.bridgeUrl, subModel: $('#as-submodel') ? $('#as-submodel').value : s.settings.subModel,
+      voiceEngine: $('#as-engine') ? $('#as-engine').value : s.settings.voiceEngine, liveModel: v('#as-live-model') || s.settings.liveModel, liveVoice: $('#as-live-voice') ? $('#as-live-voice').value : s.settings.liveVoice, bridgeUrl: v('#as-bridge-url') || s.settings.bridgeUrl, 
       consent: $('#as-consent').checked, apiKey: v('#as-key'), model: v('#as-model') || 'gpt-5-mini', realtimeModel: v('#as-rt') || 'gpt-realtime',
       baseUrl: v('#as-base') || 'https://api.openai.com/v1', voice: v('#as-voice') || s.settings.voice, interval: +v('#as-int'), quietStart: +v('#as-qs'), quietEnd: +v('#as-qe'), notify: $('#as-notify').checked,
     });
     for (const k of ['diet', 'allergies', 'dislikes', 'goals', 'notes']) s.prefs[k] = v(`#ap-${k}`);
+    // 模型欄留空＝自動：保留自動找到的模型；有填就以使用者為準
+    const sm = $('#as-submodel')?.value.trim();
+    if (sm != null && (sm || !s.settings.subModelAuto)) Object.assign(s.settings, { subModel: sm, subModelAuto: false });
     save();
     renderToday();
   }
@@ -555,13 +568,15 @@ export function initAgent(ctx) {
     if ($('#as-logout')) $('#as-logout').hidden = !bridge.signedIn;
     if ($('#as-login')) $('#as-login').textContent = bridge.signedIn ? '重新登入' : '登入 ChatGPT';
     renderToday();
-    if (bridge.signedIn && $('#as-submodel')?.options.length <= 2) listModels().then(fillSubModels).catch(() => {});
+    if (bridge.signedIn && !modelsLoaded) { modelsLoaded = true; listModels().then(fillSubModels).catch(() => {}); }
   }
+  let modelsLoaded = false;
   function fillSubModels(ids) {
-    const sel = $('#as-submodel');
-    if (!sel) return;
-    const cur = load().settings.subModel;
-    sel.innerHTML = `<option value="">自動（第一個可用的）</option>${ids.map((i) => `<option ${i === cur ? 'selected' : ''}>${esc(i)}</option>`).join('')}`;
+    const dl = $('#as-submodels');
+    if (!dl) return;
+    dl.innerHTML = (ids.length ? ids : FALLBACK_MODELS).map((m) => `<option value="${esc(m)}">`).join('');
+    const r = $('#as-test-r');
+    if (r && !ids.length) r.innerHTML = '<span style="color:var(--watch)">⚠ OpenAI 沒有回傳模型清單，會自動依序嘗試常見模型；也可以在「模型」欄自己輸入。</span>';
   }
   let loginTimer;
   function watchLogin() {
