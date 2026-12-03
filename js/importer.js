@@ -1,7 +1,7 @@
 // 匯入 / 匯出：JSON、CSV、PDF（文字型）、貼上文字
-import { TESTS, TEST_BY_ID } from './catalog.js';
+import { TESTS, TEST_BY_ID } from './catalog.js?v=dev';
 
-import { mergeWearable as mergeWearableData } from './applehealth.js';
+import { mergeWearable as mergeWearableData } from './applehealth.js?v=dev';
 
 export const SCHEMA = 'healthreport/v1';
 

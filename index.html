@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Orbitron:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=dev">
   <script type="importmap">
   {
     "imports": {
@@ -261,10 +261,11 @@
       <p>這是純前端網頁，沒有後端伺服器。你的數值只存在這個瀏覽器的 localStorage，可隨時用「匯出」備份成 JSON，或在「編輯」中清除。<b>請不要把你的個人健檢資料 commit 到公開的 GitHub repo。</b></p>
       <h4>免責聲明</h4>
       <p>參考值為一般成人常用範圍，各醫院可能不同；匯入時若帶有醫院的參考值會優先採用。本工具僅作為視覺化與自我管理用途，不能取代醫師的診斷與建議。</p>
+      <p class="small muted">版本：<code>dev</code></p>
       <div class="row"><button class="btn danger" id="btn-wipe">清除這個瀏覽器中的所有資料</button></div>
     </div>
   </dialog>
 
-  <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/main.js?v=dev"></script>
 </body>
 </html>

@@ -1,11 +1,11 @@
-import { BodyScene } from './body.js';
-import { analyze, organScore, parseNumber, normalizeResult, sortedReports, worst } from './analyzer.js';
-import { TESTS, TEST_BY_ID, EXAMS, EXAM_BY_ID, ORGANS, STATUS, CATEGORIES, appliesToSex, refFor } from './catalog.js';
-import { emptyData, validateData, mergeData, parseCSV, parseReportText, pdfToText, download, SCHEMA } from './importer.js';
-import { DicomViewer, escapeHtml as esc } from './dicom.js';
-import { SAMPLE } from './sample.js';
-import { parseAppleHealth, mergeWearable } from './applehealth.js';
-import * as WMOD from './wearable.js';
+import { BodyScene } from './body.js?v=dev';
+import { analyze, organScore, parseNumber, normalizeResult, sortedReports, worst } from './analyzer.js?v=dev';
+import { TESTS, TEST_BY_ID, EXAMS, EXAM_BY_ID, ORGANS, STATUS, CATEGORIES, appliesToSex, refFor } from './catalog.js?v=dev';
+import { emptyData, validateData, mergeData, parseCSV, parseReportText, pdfToText, download, SCHEMA } from './importer.js?v=dev';
+import { DicomViewer, escapeHtml as esc } from './dicom.js?v=dev';
+import { SAMPLE } from './sample.js?v=dev';
+import { parseAppleHealth, mergeWearable } from './applehealth.js?v=dev';
+import * as WMOD from './wearable.js?v=dev';
 
 const STORE_KEY = 'healthreport.data.v1';
 const $ = (s, r = document) => r.querySelector(s);

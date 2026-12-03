@@ -1,4 +1,4 @@
-import { ORGANS } from './catalog.js';
+import { ORGANS } from './catalog.js?v=dev';
 
 // DICOM 影像檢視器：讀取健檢中心提供的影像光碟（整個資料夾），依序列分組、可捲動切片、調窗寬窗位，
 // 並可把目前切片投影到 3D 人體上。解碼使用 daikon（支援未壓縮、JPEG Baseline / Lossless、JPEG-LS、RLE、JPEG2000）。

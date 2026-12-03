@@ -23,6 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      # 在檔案參照上加上版本號，讓瀏覽器每次部署後都載入新版，不會卡在舊的快取
+      - name: Stamp asset version
+        run: |
+          V="${GITHUB_SHA::7}"
+          sed -i "s/?v=dev/?v=${V}/g" index.html js/*.js
+          sed -i "s#<code>dev</code>#<code>${V}</code>#" index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: .

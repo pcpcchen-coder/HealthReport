@@ -7,7 +7,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { STATUS, ORGANS } from './catalog.js';
+import { STATUS, ORGANS } from './catalog.js?v=dev';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const curve = (pts) => new THREE.CatmullRomCurve3(pts.map((p) => V(...p)));
