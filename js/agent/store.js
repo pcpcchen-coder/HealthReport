@@ -6,6 +6,9 @@ export const DEFAULTS = {
     provider: 'chatgpt', // 'chatgpt' = ChatGPT 訂閱（本機橋接器）；'apikey' = OpenAI API 金鑰
     bridgeUrl: 'http://127.0.0.1:1455',
     subModel: '', // 訂閱模式使用的模型；空白 = 自動選第一個可用的
+    voiceEngine: 'live', // 訂閱模式的語音：'live' = GPT-Live（實驗）；'browser' = 瀏覽器語音辨識＋朗讀
+    liveModel: 'gpt-live-1.1',
+    liveVoice: '', // 空白 = 預設聲音
     apiKey: '',
     baseUrl: 'https://api.openai.com/v1',
     model: 'gpt-5-mini',

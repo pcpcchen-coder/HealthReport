@@ -17,7 +17,7 @@
 | Apple 健康 | 直接匯入 iPhone 匯出的 `輸出.zip`／`export.zip`（以串流方式處理，幾 GB 的檔案也可以）：步數、運動時間、靜止心率、HRV、VO₂max、血氧、睡眠、體重、居家血壓、血糖、心律不整通知 |
 | 整合分析 | 交叉比對健檢與日常數據，例如：血脂偏高＋活動量不足、健檢後體重變化與脂肪肝、白袍高血壓／隱藏性高血壓、心律不整通知 vs 靜態心電圖、睡眠不足與代謝指標 |
 | 多年追蹤 | 每次健檢各存一份報告，數值旁顯示趨勢線；日常數據圖表會標出健檢日期 |
-| **AI 健康助理** | 右下角 AI 按鈕。接上 ChatGPT（**用 ChatGPT Plus / Pro 訂閱登入**，或 OpenAI API 金鑰），會讀你的健檢與 Apple 健康數據再回答、在 3D 人體上標出器官；**每小時自動健康巡檢**給餐點與運動建議；記錄飲食運動、記住過敏與目標；**🎙 語音對話**（訂閱模式用瀏覽器語音辨識＋朗讀；API 模式用 OpenAI Realtime）。設計說明見 [docs/AI-AGENT.md](docs/AI-AGENT.md) |
+| **AI 健康助理** | 右下角 AI 按鈕。接上 ChatGPT（**用 ChatGPT Plus / Pro 訂閱登入**，或 OpenAI API 金鑰），會讀你的健檢與 Apple 健康數據再回答、在 3D 人體上標出器官；**每小時自動健康巡檢**給餐點與運動建議；記錄飲食運動、記住過敏與目標；**🎙 語音對話**（訂閱模式用 GPT-Live 全雙工語音，不支援時改用瀏覽器語音辨識＋朗讀；API 模式用 OpenAI Realtime）。設計說明見 [docs/AI-AGENT.md](docs/AI-AGENT.md) |
 | 分析摘要 | 一鍵產生 Markdown 摘要（已複製到剪貼簿），可以貼給醫師或 AI 一起討論 |
 
 ## 使用方式
@@ -112,7 +112,8 @@ js/
     tools.js      助理可呼叫的健康工具（function calling）
     llm.js        ChatGPT 串流與工具迴圈（訂閱：Responses API；金鑰：Chat Completions）
     realtime.js   即時語音（WebRTC，API 金鑰模式）
-    webvoice.js   瀏覽器語音辨識＋朗讀（訂閱模式）
+    live.js       GPT-Live 全雙工語音（訂閱模式，經橋接器建立 session）
+    webvoice.js   瀏覽器語音辨識＋朗讀（訂閱模式備援）
     store.js      助理設定、記憶與紀錄
 bridge/
   chatgpt-bridge.mjs      ChatGPT 訂閱橋接器（Sign in with ChatGPT，本機執行，零依賴）

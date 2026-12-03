@@ -188,7 +188,7 @@ function serveStatic(u, res) {
 
 async function proxy(req, res, u) {
   const route = `${req.method} ${u.pathname}`;
-  if (!['GET /v1/models', 'POST /v1/responses'].includes(route)) return json(res, 404, { error: { message: '橋接器只轉送 /v1/models 與 /v1/responses' } });
+  if (!['GET /v1/models', 'POST /v1/responses', 'POST /v1/live/sessions'].includes(route)) return json(res, 404, { error: { message: '橋接器只轉送 /v1/models、/v1/responses 與 /v1/live/sessions' } });
   const tok = await accessToken();
   if (!tok) return json(res, 401, { error: { code: 'not_signed_in', message: '尚未登入 ChatGPT，請在 AI 助理設定中按「登入 ChatGPT」。' } });
   let body;
@@ -198,9 +198,11 @@ async function proxy(req, res, u) {
     body = Buffer.concat(chunks);
     try {
       const j = JSON.parse(body.toString('utf8'));
-      j.store = false; // 訂閱模式的規定
-      j.stream = true;
-      delete j.previous_response_id;
+      if (u.pathname === '/v1/responses') {
+        j.store = false; // 訂閱模式的規定
+        j.stream = true;
+        delete j.previous_response_id;
+      }
       body = JSON.stringify(j);
     } catch { return json(res, 400, { error: { message: '請求不是合法 JSON' } }); }
   }
@@ -210,6 +212,14 @@ async function proxy(req, res, u) {
   if (u.pathname === '/v1/models' && up.ok) {
     const j = await up.json();
     return json(res, 200, { ...j, data: (j.data || []).filter((m) => m.visibility == null || m.visibility === 'list') });
+  }
+  if (u.pathname === '/v1/live/sessions') {
+    const txt = await up.text();
+    let info = '';
+    try { const j = JSON.parse(txt); info = j.error ? `${j.error.code || ''} ${j.error.message || ''}` : j.session?.id || ''; } catch { info = txt.slice(0, 120); }
+    log(`GPT-Live 建立 session：HTTP ${up.status} ${info}`);
+    res.writeHead(up.status, { 'Content-Type': up.headers.get('content-type') || 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(txt);
   }
   res.writeHead(up.status, { 'Content-Type': up.headers.get('content-type') || 'application/json', 'Cache-Control': 'no-store' });
   if (!up.body) return res.end();
