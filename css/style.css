@@ -306,3 +306,87 @@ h3.sec { color: var(--accent); font-size: 14px; margin: 18px 0 6px; }
   .grid-2 { grid-template-columns: 1fr; }
   .toast { bottom: 20px; }
 }
+
+/* ── AI 健康助理 ── */
+.agent-fab { position: fixed; right: 22px; bottom: 22px; z-index: 9; width: 62px; height: 62px; border-radius: 50%; border: 1px solid var(--accent2); background: rgba(4, 20, 34, 0.85); cursor: pointer;
+  display: grid; place-items: center; box-shadow: 0 0 24px rgba(33, 243, 195, 0.45), inset 0 0 18px rgba(47, 184, 255, 0.35); transition: transform .2s; }
+.agent-fab:hover { transform: scale(1.06); }
+.agent-fab b { position: relative; font-family: var(--display); font-size: 15px; letter-spacing: 1px; color: #eafffa; text-shadow: 0 0 8px var(--accent2); }
+.agent-fab .badge { position: absolute; top: 4px; right: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--abnormal); box-shadow: 0 0 10px var(--abnormal); }
+.orb { position: absolute; inset: 8px; border-radius: 50%; background: conic-gradient(from 0deg, var(--accent2), var(--accent), #7a5cff, var(--accent2)); filter: blur(6px); opacity: .75; animation: spin 6s linear infinite, breathe 3s ease-in-out infinite; }
+.orb.big { position: relative; inset: auto; width: 74px; height: 74px; margin: 0 auto 10px; }
+@keyframes breathe { 50% { transform: scale(0.86) rotate(180deg); opacity: .5; } }
+body.agent-open .agent-fab { display: none; }
+
+.agent { position: fixed; top: calc(var(--top) + 8px); right: 14px; bottom: 14px; width: 410px; z-index: 9; display: flex; flex-direction: column; border: 1px solid var(--line-strong); border-radius: 18px;
+  background: rgba(3, 14, 27, 0.94); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 0 40px rgba(47, 184, 255, 0.22); overflow: hidden; animation: agentIn .25s ease-out; }
+@keyframes agentIn { from { opacity: 0; transform: translateX(24px); } }
+.agent-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.agent-title { display: flex; align-items: center; gap: 10px; }
+.agent-title b { display: block; font-size: 15px; }
+.agent-title small { color: var(--muted); font-size: 11px; font-family: var(--mono); }
+.agent-title .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent2); box-shadow: 0 0 10px var(--accent2); animation: breathe 2s ease-in-out infinite; }
+.agent .icon { background: rgba(10, 40, 66, 0.6); border: 1px solid var(--line); border-radius: 9px; width: 34px; height: 34px; cursor: pointer; display: grid; place-items: center; }
+.agent .icon:hover, .agent .icon.on { border-color: var(--accent2); box-shadow: 0 0 10px rgba(33, 243, 195, 0.35); }
+.agent-today { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 14px; font-size: 12px; border-bottom: 1px solid var(--line); background: rgba(47, 184, 255, 0.05); }
+.agent-body { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.agent-hello { text-align: center; margin: auto 8px; }
+.agent-hello h4 { margin: 6px 0; font-size: 16px; }
+.agent-hello p { line-height: 1.7; }
+.msg { display: flex; flex-direction: column; max-width: 92%; }
+.msg.user { align-self: flex-end; align-items: flex-end; }
+.msg.assistant, .msg.system { align-self: flex-start; }
+.msg .bubble { padding: 9px 13px; border-radius: 14px; line-height: 1.65; word-break: break-word; }
+.msg.user .bubble { background: linear-gradient(135deg, rgba(47, 184, 255, 0.35), rgba(33, 243, 195, 0.22)); border: 1px solid rgba(47, 184, 255, 0.5); border-bottom-right-radius: 4px; }
+.msg.assistant .bubble { background: rgba(10, 34, 56, 0.75); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.msg.system .bubble { background: rgba(255, 77, 109, 0.12); border: 1px solid rgba(255, 77, 109, 0.5); color: #ffd0d8; font-size: 13px; }
+.msg.checkin { max-width: 100%; width: 100%; }
+.msg.checkin .bubble { border-color: rgba(33, 243, 195, 0.55); box-shadow: inset 0 0 22px rgba(33, 243, 195, 0.08); }
+.msg .mh { font-size: 11.5px; color: var(--accent2); margin: 0 4px 4px; letter-spacing: .5px; }
+.msg.user .mh { color: var(--accent); }
+.msg .bubble p { margin: 0 0 6px; }
+.msg .bubble p:last-child { margin-bottom: 0; }
+.msg .bubble p.h { font-weight: 700; color: var(--accent2); }
+.msg .bubble ul, .msg .bubble ol { margin: 4px 0 8px; padding-left: 20px; }
+.msg .bubble li { margin: 2px 0; }
+.msg .bubble b { color: #fff; }
+.msg .tools { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 2px 5px; }
+.msg .tools:empty { display: none; }
+.tool { font-size: 11px; color: var(--muted); border: 1px dashed var(--line-strong); border-radius: 999px; padding: 1px 8px; }
+.typing { display: inline-flex; gap: 4px; }
+.typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent2); animation: blink 1s infinite; }
+.typing i:nth-child(2) { animation-delay: .15s; } .typing i:nth-child(3) { animation-delay: .3s; }
+@keyframes blink { 50% { opacity: .2; transform: translateY(-2px); } }
+.agent-chips { display: flex; gap: 6px; padding: 8px 12px 0; overflow-x: auto; scrollbar-width: none; }
+.agent-chips button { flex: none; background: rgba(10, 40, 66, 0.55); border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px; font-size: 12.5px; cursor: pointer; }
+.agent-chips button:hover { border-color: var(--accent2); }
+.agent-input { display: flex; gap: 8px; align-items: flex-end; padding: 10px 12px 12px; }
+.agent-input textarea { flex: 1; resize: none; max-height: 140px; line-height: 1.5; border-radius: 12px; padding: 8px 12px; }
+.agent-input .icon { width: 40px; height: 40px; font-size: 16px; }
+.agent-input .send { background: linear-gradient(135deg, rgba(33, 243, 195, 0.35), rgba(47, 184, 255, 0.45)); border-color: var(--accent2); }
+.agent-input .send:disabled { opacity: .4; }
+.agent-input .mic.on { background: rgba(255, 77, 109, 0.35); border-color: var(--abnormal); animation: breathe 1.4s infinite; }
+
+.voice-stage { padding: 6px 14px 14px; border-bottom: 1px solid var(--line); text-align: center; background: radial-gradient(ellipse at 50% 40%, rgba(47, 184, 255, 0.12), transparent 70%); }
+.voice-stage canvas { width: 220px; height: 220px; display: block; margin: 0 auto; }
+.voice-state { font-size: 13px; color: var(--accent2); margin: 2px 0 10px; min-height: 1.4em; }
+.row.center { justify-content: center; }
+.agent.voice-on .agent-body { flex: 1; }
+
+.agent-settings { flex: 1; overflow-y: auto; padding: 4px 16px 16px; }
+.agent-settings section { border-bottom: 1px solid var(--line); padding: 12px 0; }
+.agent-settings h4 { margin: 0 0 10px; font-size: 14px; color: var(--accent); }
+.agent-settings label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); margin-bottom: 9px; }
+.agent-settings label input, .agent-settings label select { color: var(--text); }
+.agent-settings .row label { flex: 1; }
+.agent-settings label.consent { flex-direction: row; align-items: flex-start; gap: 8px; color: var(--text); line-height: 1.6; }
+.agent-settings label.consent input { margin-top: 4px; flex: none; }
+.agent-settings a { color: var(--accent2); }
+.agent-settings details { margin-top: 8px; }
+.agent-settings summary { cursor: pointer; margin-bottom: 8px; }
+.agent-settings > .row { padding-top: 12px; }
+
+@media (max-width: 900px) {
+  .agent { position: fixed; inset: 0; width: auto; border-radius: 0; border: 0; z-index: 30; }
+  .agent-fab { right: 16px; bottom: 16px; position: fixed; }
+}
