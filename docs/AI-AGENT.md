@@ -74,6 +74,40 @@ flowchart LR
 
 `gpt-5-mini` 每次巡檢約 3–5k tokens 輸入、300 tokens 輸出，每次不到 NT$0.1；每天 16 次（扣掉勿擾）約 NT$1–2。即時語音依通話分鐘計費，比文字貴不少，適合需要時再用。
 
+## 2.5 用 ChatGPT 訂閱登入（Sign in with ChatGPT）
+
+OpenAI 在 2026 年 9 月開放「Sign in with ChatGPT」：Plus / Pro 使用者可以授權其他 App 使用自己的方案額度。開源 App 可以自行註冊（不用申請），所以 HEALTH//SCAN 預設走這條路，不需要 API 金鑰。
+
+依官方規定（[developers.openai.com/siwc](https://developers.openai.com/siwc)）：
+
+- OAuth 回呼只能是本機 `http://127.0.0.1:<port>/auth/callback`，必須用 PKCE（S256）。
+- token 不能存在瀏覽器，要放在本機受保護的檔案。
+- 只能呼叫 `POST /v1/responses`（`store:false`、`stream:true`，每次送完整上下文，不能用 `previous_response_id`）與 `GET /v1/models`；不支援音訊輸入，所以沒有 Realtime 語音。
+
+因此加了一個零依賴的本機程式 `bridge/chatgpt-bridge.mjs`：
+
+```mermaid
+sequenceDiagram
+  participant U as 使用者瀏覽器（127.0.0.1:1455）
+  participant B as 橋接器（你的電腦）
+  participant A as auth.openai.com
+  participant O as api.openai.com
+  U->>B: 按「登入 ChatGPT」→ /auth/login
+  B->>A: authorize（dynamic_agent_client、PKCE、scope 含 chatgpt.tokens.use.direct）
+  A->>B: /auth/callback?code&client_id=oaiapp_…
+  B->>A: token（code + verifier）→ access / refresh token，存 ~/.healthscan/chatgpt.json（0600）
+  U->>B: POST /v1/responses（工具定義、完整對話）
+  B->>O: 加上 Bearer token、強制 store:false / stream:true
+  O-->>U: SSE 串流（文字、function_call）
+```
+
+- **自動續期**：access token 1 小時，到期前自動用 refresh token 換新；refresh token 30 天、每次換新都會延長。
+- **安全**：只聽 127.0.0.1；只接受本機與 GitHub Pages 網站的來源（CORS + Private Network Access），其他網站不能用你的額度；檢查 Host 防 DNS rebinding；只轉送兩個 API。
+- **網站**：橋接器同時提供整個網站（`http://127.0.0.1:1455/`），同源最穩定；GitHub Pages 版也能連，但部分瀏覽器會擋 https 網頁連本機 http。
+- **工具呼叫**：依官方建議把 10 個健康工具包在 `namespace`（health）裡；若伺服器回 400 不支援，自動改用一般 function 工具。推理項目用 `reasoning.encrypted_content` 原樣送回。
+- **語音**：訂閱模式改用瀏覽器的語音辨識（zh-TW）→ ChatGPT（含工具）→ 語音合成逐句朗讀（邊串流邊念）；點光球可打斷。API 金鑰模式仍用 Realtime。
+- **額度**：Plus 有 5 小時用量上限（與其他 App 共用），另外可以在 ChatGPT 設定每個 App 的每週上限；用完時助理會顯示中文說明。
+
 ## 3. 第二階段（規劃）：網頁沒開也會巡檢
 
 第一階段的限制：瀏覽器分頁要開著才會每小時巡檢，Apple 健康數據也要手動匯出才會更新。要做到真正 24 小時的 Agent，需要一個小後端：
