@@ -197,54 +197,94 @@ async function streamLines(readable, agg, onBytes) {
   if (rest) agg.line(rest);
 }
 
-let fflate;
+// ── ZIP 讀取 ──
+// 直接讀 ZIP 的「中央目錄」（支援 ZIP64、UTF-8 與非 UTF-8 檔名），找到主 XML 後，
+// 用瀏覽器內建的 DecompressionStream 串流解壓。不需要把整個檔案讀進記憶體。
+const u16 = (v, o) => v.getUint16(o, true);
+const u32 = (v, o) => v.getUint32(o, true);
+const u64 = (v, o) => u32(v, o) + u32(v, o + 4) * 2 ** 32;
+async function view(file, start, end) {
+  return new DataView(await file.slice(start, end).arrayBuffer());
+}
+
+export async function listZip(file) {
+  const tailLen = Math.min(file.size, 65557);
+  const tail = await view(file, file.size - tailLen, file.size);
+  let eocd = -1;
+  for (let i = tail.byteLength - 22; i >= 0; i--) if (u32(tail, i) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('這不是有效的 ZIP 檔（可能下載不完整）');
+  let count = u16(tail, eocd + 10), cdSize = u32(tail, eocd + 12), cdOff = u32(tail, eocd + 16);
+  if (count === 0xffff || cdSize === 0xffffffff || cdOff === 0xffffffff) {
+    const loc = eocd - 20;
+    if (loc < 0 || u32(tail, loc) !== 0x07064b50) throw new Error('ZIP64 格式無法辨識');
+    const z64off = u64(tail, loc + 8);
+    const z = await view(file, z64off, z64off + 56);
+    count = u64(z, 32); cdSize = u64(z, 40); cdOff = u64(z, 48);
+  }
+  const cd = await view(file, cdOff, cdOff + cdSize);
+  const utf8 = new TextDecoder('utf-8');
+  const entries = [];
+  for (let p = 0, k = 0; k < count && p + 46 <= cd.byteLength; k++) {
+    if (u32(cd, p) !== 0x02014b50) break;
+    const method = u16(cd, p + 10);
+    let comp = u32(cd, p + 20), size = u32(cd, p + 24), off = u32(cd, p + 42);
+    const nl = u16(cd, p + 28), el = u16(cd, p + 30), cl = u16(cd, p + 32);
+    const name = utf8.decode(new Uint8Array(cd.buffer, cd.byteOffset + p + 46, nl));
+    // ZIP64 額外欄位
+    let e = p + 46 + nl;
+    const eEnd = e + el;
+    while (e + 4 <= eEnd) {
+      const id = u16(cd, e), len = u16(cd, e + 2);
+      if (id === 0x0001) {
+        let q = e + 4;
+        if (size === 0xffffffff) { size = u64(cd, q); q += 8; }
+        if (comp === 0xffffffff) { comp = u64(cd, q); q += 8; }
+        if (off === 0xffffffff) { off = u64(cd, q); q += 8; }
+      }
+      e += 4 + len;
+    }
+    entries.push({ name, method, comp, size, off });
+    p += 46 + nl + el + cl;
+  }
+  return entries;
+}
+
+async function entryStream(file, en) {
+  const lh = await view(file, en.off, en.off + 30);
+  if (u32(lh, 0) !== 0x04034b50) throw new Error('ZIP 檔內容損毀');
+  const start = en.off + 30 + u16(lh, 26) + u16(lh, 28);
+  const raw = file.slice(start, start + en.comp).stream();
+  if (en.method === 0) return raw;
+  if (en.method !== 8) throw new Error(`不支援的壓縮方式（${en.method}）`);
+  if (typeof DecompressionStream === 'undefined') throw new Error('這個瀏覽器不支援解壓縮，請先把 zip 解壓後匯入裡面的 .xml，或改用新版 Chrome / Edge / Safari');
+  return raw.pipeThrough(new DecompressionStream('deflate-raw'));
+}
+
 export async function parseAppleHealth(file, onProgress) {
   const agg = new Aggregator();
   let read = 0;
-  const total = file.size;
-  const tick = (n) => { read += n; onProgress?.(Math.min(1, read / total), agg.count); };
+  const report = (total) => (n) => { read += n; onProgress?.(Math.min(1, read / total), agg.count); };
 
   if (/\.xml$/i.test(file.name)) {
     if (/cda/i.test(file.name)) throw new Error(`「${file.name}」是臨床文件格式，請改選同一資料夾裡的主檔案（export.xml／輸出.xml），或直接匯入整個 .zip`);
-    await streamLines(file.stream(), agg, tick);
+    await streamLines(file.stream(), agg, report(file.size));
     if (!agg.count) throw new Error('檔案裡沒有可辨識的健康紀錄');
     return agg.finish();
   }
 
-  // ZIP：串流解壓，只處理主資料檔。檔名會隨 iPhone 語言而不同（export.xml、輸出.xml…），
-  // 所以不看檔名，而是挑第一個 .xml，並略過 CDA 臨床文件（*_cda.xml）、心電圖、路線檔與 macOS 的隱藏檔。
-  fflate ||= await import('https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js');
-  let found = false;
-  const dec = new TextDecoder();
-  let rest = '';
-  let failed = null;
-  const unzip = new fflate.Unzip((entry) => {
-    if (found || !isMainXml(entry.name)) return;
-    found = true;
-    entry.ondata = (err, chunk, final) => {
-      if (err) { failed = err; return; }
-      const text = rest + dec.decode(chunk, { stream: !final });
-      const parts = text.split('\n');
-      rest = final ? '' : parts.pop();
-      for (const l of parts) agg.line(l);
-    };
-    entry.start();
-  });
-  unzip.register(fflate.UnzipInflate);
-  const reader = file.stream().getReader();
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) { unzip.push(new Uint8Array(0), true); break; }
-    // 分小塊推進去，讓畫面有機會更新進度
-    for (let i = 0; i < value.length; i += 1 << 20) {
-      unzip.push(value.subarray(i, i + (1 << 20)));
-      tick(Math.min(1 << 20, value.length - i));
-      if (failed) throw failed;
-      await new Promise((r) => setTimeout(r, 0));
-    }
+  // ZIP：檔名會隨 iPhone 語言而不同（export.xml、輸出.xml…），所以不看檔名，
+  // 挑最大的 .xml，並略過 CDA 臨床文件（*_cda.xml）、心電圖、路線檔與 macOS 的隱藏檔。
+  const entries = await listZip(file);
+  const cands = entries.filter((e) => isMainXml(e.name)).sort((a, b) => b.size - a.size);
+  if (!cands.length) {
+    const names = entries.slice(0, 8).map((e) => e.name).join('、');
+    throw new Error(`壓縮檔裡找不到健康資料 XML。裡面的檔案：${names || '（空的）'}${entries.length > 8 ? ` 等 ${entries.length} 個` : ''}`);
   }
-  if (!found) throw new Error('壓縮檔裡找不到健康資料（export.xml／輸出.xml），請確認是「健康」App 匯出的檔案');
-  if (!agg.count) throw new Error('檔案裡沒有可辨識的健康紀錄，請確認是「健康」App 匯出的主檔案（不是 _cda.xml）');
+  const en = cands[0];
+  const src = await entryStream(file, en);
+  // 進度以「已解壓的位元組 / 原始大小」計算
+  await streamLines(src, agg, report(en.size || en.comp));
+  if (!agg.count) throw new Error(`「${en.name}」裡沒有可辨識的健康紀錄`);
   return agg.finish();
 }
 

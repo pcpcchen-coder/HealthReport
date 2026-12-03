@@ -1,5 +1,5 @@
 // 穿戴裝置（Apple Health）指標判讀，以及「健檢 × 日常數據」的整合分析
-import { STATUS } from './catalog.js';
+import { STATUS } from './catalog.js?v=dev';
 
 const tier = (v, list) => list.find((t) => t.below == null || v < t.below).status;
 

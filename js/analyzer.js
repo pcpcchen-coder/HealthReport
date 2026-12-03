@@ -1,6 +1,6 @@
 // 判讀邏輯：把原始數值轉成狀態（正常 / 注意 / 異常），並彙整到器官層級。
-import { analyzeWearable, buildInsights } from './wearable.js';
-import { TESTS, TEST_BY_ID, EXAMS, EXAM_BY_ID, ORGANS, STATUS, refFor, appliesToSex } from './catalog.js';
+import { analyzeWearable, buildInsights } from './wearable.js?v=dev';
+import { TESTS, TEST_BY_ID, EXAMS, EXAM_BY_ID, ORGANS, STATUS, refFor, appliesToSex } from './catalog.js?v=dev';
 
 const rank = (s) => (STATUS[s] ? STATUS[s].rank : -1);
 export const worst = (a, b) => (rank(a) >= rank(b) ? a : b);
