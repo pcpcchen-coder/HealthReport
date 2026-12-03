@@ -6,6 +6,7 @@ import { DicomViewer, escapeHtml as esc } from './dicom.js?v=dev';
 import { SAMPLE } from './sample.js?v=dev';
 import { parseAppleHealth, mergeWearable } from './applehealth.js?v=dev';
 import * as WMOD from './wearable.js?v=dev';
+import { initAgent } from './agent/ui.js?v=dev';
 
 const STORE_KEY = 'healthreport.data.v1';
 const $ = (s, r = document) => r.querySelector(s);
@@ -751,4 +752,22 @@ $('#btn-summary').onclick = async () => {
   download(`health-summary-${new Date().toISOString().slice(0, 10)}.md`, md, 'text/markdown');
 };
 
-window.__health = { state, scene, viewer, worst };
+// ───────── AI 健康助理 ─────────
+const agent = initAgent({
+  getState: () => state,
+  selectOrgan: (id) => { $$('dialog[open]').forEach((d) => d.close()); selectOrgan(id); },
+  showChart: (metric, days) => {
+    const W = state.data.wearable;
+    const has = (o) => (metric === 'exerciseWeek' ? (o.exerciseMin ?? o.workoutMin) : o[metric]) != null;
+    if (!W?.days || !Object.values(W.days).some(has)) return false;
+    chartMetric = metric;
+    chartRange = days;
+    $$('dialog[open]').forEach((d) => d.close());
+    renderHealth();
+    $('#health-modal').showModal();
+    return true;
+  },
+  toast,
+});
+
+window.__health = { state, scene, viewer, worst, agent };

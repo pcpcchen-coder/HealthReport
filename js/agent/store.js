@@ -1,0 +1,58 @@
+// AI 助理的設定、記憶與紀錄（只存在這個瀏覽器的 localStorage）
+const KEY = 'healthreport.agent.v1';
+
+export const DEFAULTS = {
+  settings: {
+    apiKey: '',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-5-mini',
+    realtimeModel: 'gpt-realtime',
+    voice: 'marin',
+    interval: 60, // 分鐘；0 = 關閉自動巡檢
+    quietStart: 23,
+    quietEnd: 7,
+    notify: false,
+    consent: false,
+  },
+  prefs: { diet: '', allergies: '', dislikes: '', goals: '', notes: '' },
+  meals: [], // { t, type, text, kcal, notes }
+  workouts: [], // { t, type, minutes, intensity, notes }
+  chat: [], // { role: 'user'|'assistant', content, t, kind? }
+  lastCheckin: 0,
+};
+
+let cache = null;
+
+export function load() {
+  if (cache) return cache;
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { /* 無痕模式 */ }
+  cache = structuredClone(DEFAULTS);
+  if (raw && typeof raw === 'object') {
+    for (const k of Object.keys(DEFAULTS)) {
+      if (raw[k] == null) continue;
+      cache[k] = Array.isArray(DEFAULTS[k]) || typeof DEFAULTS[k] !== 'object' ? raw[k] : { ...DEFAULTS[k], ...raw[k] };
+    }
+  }
+  return cache;
+}
+
+export function save() {
+  const s = load();
+  // 紀錄只保留最近 180 天、對話保留最近 60 則
+  const cut = Date.now() - 180 * 864e5;
+  s.meals = s.meals.filter((m) => m.t >= cut);
+  s.workouts = s.workouts.filter((w) => w.t >= cut);
+  s.chat = s.chat.slice(-60);
+  try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) { /* 空間不足時忽略 */ }
+}
+
+export function wipe() {
+  cache = structuredClone(DEFAULTS);
+  try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ }
+}
+
+export const ready = () => {
+  const s = load().settings;
+  return s.consent && (s.apiKey || !s.baseUrl.startsWith('https://api.openai.com'));
+};

@@ -27,7 +27,7 @@ jobs:
       - name: Stamp asset version
         run: |
           V="${GITHUB_SHA::7}"
-          sed -i "s/?v=dev/?v=${V}/g" index.html js/*.js
+          sed -i "s/?v=dev/?v=${V}/g" index.html js/*.js js/agent/*.js
           sed -i "s#<code>dev</code>#<code>${V}</code>#" index.html
       - uses: actions/upload-pages-artifact@v3
         with:
