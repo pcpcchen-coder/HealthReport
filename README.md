@@ -1,0 +1,103 @@
+# HEALTH//SCAN 人體健康全息報告
+
+把健康檢查報告、醫學影像（MRI / CT）和 Apple 健康的日常數據匯入，用 3D 全人體模型呈現每個器官的健康狀況，並把「健檢結果」和「日常數據」交叉分析。
+
+![screenshot](docs/screenshot.png)
+
+> 純前端網頁，沒有後端。所有資料只在你的瀏覽器裡處理，不會上傳到任何伺服器。
+
+## 功能
+
+| 功能 | 說明 |
+|---|---|
+| 3D 全人體模型 | 全息皮膚、骨骼、脊椎、20 多個器官、動靜脈與流動的血流粒子；心臟依脈搏跳動。器官依狀態變色（綠＝正常、黃＝注意、紅＝異常、灰＝未檢查），點選後鏡頭會飛過去 |
+| 健檢報告匯入 | **文字型 PDF** 自動擷取數值（擷取後會先讓你確認）、貼上文字、CSV、JSON、手動輸入 |
+| 項目目錄 | 依台大「至尊套餐」整理的 90 項檢驗（血液、肝腎、血脂、甲狀腺、腫瘤標記、PHI、肝炎、維生素、鈣化分數、骨密度…）＋ 19 項影像／內視鏡檢查 |
+| 醫學影像（DICOM） | 選擇影像光碟資料夾，自動依序列分組；捲動切片、調整窗寬窗位（肺窗、骨窗、腦窗）、播放；可把切片**投影到 3D 人體**上 |
+| Apple 健康 | 直接匯入 iPhone 匯出的 `export.zip`（以串流方式處理，幾 GB 的檔案也可以）：步數、運動時間、靜止心率、HRV、VO₂max、血氧、睡眠、體重、居家血壓、血糖、心律不整通知 |
+| 整合分析 | 交叉比對健檢與日常數據，例如：血脂偏高＋活動量不足、健檢後體重變化與脂肪肝、白袍高血壓／隱藏性高血壓、心律不整通知 vs 靜態心電圖、睡眠不足與代謝指標 |
+| 多年追蹤 | 每次健檢各存一份報告，數值旁顯示趨勢線；日常數據圖表會標出健檢日期 |
+| 分析摘要 | 一鍵產生 Markdown 摘要（已複製到剪貼簿），可以貼給醫師或 AI 一起討論 |
+
+## 使用方式
+
+### 線上使用（GitHub Pages）
+
+在 repo 的 **Settings → Pages → Build and deployment** 把 Source 設成 **GitHub Actions**，之後每次推到 `main` 都會自動部署到
+`https://<你的帳號>.github.io/HealthReport/`。
+
+### 本機使用
+
+因為使用 ES Modules，需要用本機伺服器開啟（直接雙擊 `index.html` 不行）：
+
+```bash
+python3 -m http.server 8000
+```
+
+然後打開 <http://localhost:8000>。
+
+### 拿到健檢資料之後
+
+1. **PDF 報告**：按「匯入資料」把 PDF 拖進去。系統會擷取數值並用藍框標出，**請逐項對照原始報告確認**後再儲存。掃描成圖片的 PDF 無法擷取文字，請改用「編輯」手動輸入。
+2. **影像、內視鏡發現**：在「編輯 → 影像 / 檢查發現」分頁，照報告填入每項檢查的描述與狀態。
+3. **影像光碟**：按「◉ 影像」，選擇光碟的根目錄。
+4. **Apple 健康**：iPhone「健康」App → 右上角大頭照 → 輸出所有健康資料，把 `export.zip` 傳到電腦後拖進「匯入資料」。
+5. 按「⬇ 匯出」備份成 JSON。之後換電腦或瀏覽器，再匯入這個 JSON 即可。
+
+## 資料格式
+
+```jsonc
+{
+  "schema": "healthreport/v1",
+  "profile": { "name": "", "sex": "M", "birthYear": 1980 },
+  "reports": [
+    {
+      "date": "2027-02-01",
+      "hospital": "台大醫院新竹臺大分院",
+      "package": "至尊套餐",
+      "results": {
+        "ldl": 162,                                           // 直接填數值
+        "hbsag": "陰性",                                       // 定性項目
+        "hba1c": { "value": 5.9, "ref": { "low": 4, "high": 5.6 }, "flag": "H" } // 帶醫院的參考值
+      },
+      "findings": [
+        { "exam": "abdUS", "organ": "liver", "status": "watch", "summary": "輕度脂肪肝", "recommend": "減重 5–10%" }
+      ],
+      "doctorSummary": "……"
+    }
+  ],
+  "wearable": { "source": "Apple Health", "days": { "2026-11-30": { "steps": 8123, "restingHr": 62, "sleepH": 7.1 } } }
+}
+```
+
+- 所有項目代碼（`id`）在 [`js/catalog.js`](js/catalog.js)；CSV 範本在 [`data/template.csv`](data/template.csv)。
+- 範例資料：[`data/sample-report.json`](data/sample-report.json)（虛構人物）。
+
+## 隱私
+
+- 資料只存在瀏覽器的 localStorage；Apple 健康只保留最近 3 年的「每日彙總」，不保存原始紀錄。
+- DICOM 影像只在記憶體中讀取，重新整理後就會清除。
+- **請不要把自己的健檢資料、影像或 `export.zip` commit 到這個 repo**（`.gitignore` 已排除常見檔名）。
+
+## 免責聲明
+
+參考值與判讀門檻為一般成人常用範圍，各醫院可能不同；匯入時若帶有醫院的參考值會優先採用。本工具只作為視覺化與自我健康管理用途，不能取代醫師的診斷與建議。
+
+## 技術
+
+Three.js（程序生成人體、Bloom 後製、CSS2D 標籤）、pdf.js（PDF 文字擷取）、daikon（DICOM 解碼，支援 JPEG / JPEG-LS / JPEG2000 / RLE）、fflate（串流解壓 Apple 健康匯出檔）。全部從 CDN 載入，不需要建置流程。
+
+```
+index.html
+css/style.css
+js/
+  main.js         介面與互動
+  body.js         3D 人體模型
+  catalog.js      檢驗項目、器官、參考值
+  analyzer.js     判讀與器官彙整
+  importer.js     JSON / CSV / PDF / 文字匯入
+  applehealth.js  Apple 健康串流解析
+  wearable.js     日常數據判讀、整合分析、圖表
+  dicom.js        DICOM 影像檢視器
+  sample.js       範例資料（虛構）
+```

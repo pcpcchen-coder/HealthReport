@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>人體健康全息報告</title>
+  <meta name="description" content="匯入健康檢查報告與影像，以 3D 全人體模型呈現各器官的健康狀況。所有資料只在你的瀏覽器中處理。">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Orbitron:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="stage" aria-label="3D 人體模型"></div>
+  <div class="hud-vignette"></div>
+  <div class="hud-frame"><i></i><i></i><i></i><i></i></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo"><span></span></div>
+      <div>
+        <h1>HEALTH<b>//</b>SCAN</h1>
+        <p>人體健康全息報告</p>
+      </div>
+    </div>
+    <div class="report-picker">
+      <label for="report-select">報告</label>
+      <select id="report-select"></select>
+    </div>
+    <nav class="actions">
+      <button class="btn primary" data-open="import-modal">⬆ 匯入資料</button>
+      <button class="btn" data-open="editor-modal" id="btn-edit">✎ 編輯</button>
+      <button class="btn" data-open="dicom-modal">◉ 影像</button>
+      <button class="btn" data-open="health-modal">⌚ 日常數據</button>
+      <button class="btn" data-open="table-modal">☰ 全部數值</button>
+      <button class="btn" id="btn-export">⬇ 匯出</button>
+      <button class="btn ghost" data-open="help-modal" aria-label="說明">?</button>
+    </nav>
+  </header>
+
+  <div id="sample-banner" class="banner" hidden>
+    目前顯示的是<b>虛構的範例資料</b>。拿到報告後按「匯入資料」或「編輯」換成你自己的。
+    <button class="link" id="btn-clear-sample">清空，開始輸入我的資料</button>
+  </div>
+
+  <aside class="panel left" id="left-panel">
+    <section class="card profile">
+      <div class="avatar" id="avatar">♂</div>
+      <div>
+        <div class="name" id="p-name">—</div>
+        <div class="meta" id="p-meta">—</div>
+      </div>
+    </section>
+    <section class="card score-card">
+      <div class="ring-wrap">
+      <svg viewBox="0 0 120 120" class="score-ring" aria-hidden="true">
+        <defs>
+          <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#21f3c3"/><stop offset="1" stop-color="#2fb8ff"/>
+          </linearGradient>
+        </defs>
+        <circle cx="60" cy="60" r="50" class="track"/>
+        <circle cx="60" cy="60" r="50" class="bar" id="score-bar"/>
+        <g class="ticks" id="score-ticks"></g>
+      </svg>
+      <div class="score-text">
+        <div class="num" id="score-num">--</div>
+        <div class="lbl">健康指數</div>
+      </div>
+      </div>
+      <div class="counts">
+        <span class="chip normal"><i></i>正常 <b id="c-normal">0</b></span>
+        <span class="chip watch"><i></i>注意 <b id="c-watch">0</b></span>
+        <span class="chip abnormal"><i></i>異常 <b id="c-abnormal">0</b></span>
+      </div>
+    </section>
+    <section class="card systems">
+      <h3>器官系統 <small>點選查看</small></h3>
+      <div id="organ-list"></div>
+    </section>
+  </aside>
+
+  <aside class="panel right" id="right-panel">
+    <div id="detail"></div>
+  </aside>
+
+  <div class="dock">
+    <div class="seg" role="group" aria-label="圖層">
+      <button class="tog on" data-layer="skin">皮膚</button>
+      <button class="tog on" data-layer="skeleton">骨骼</button>
+      <button class="tog on" data-layer="organs">器官</button>
+      <button class="tog on" data-layer="vessels">血管</button>
+      <button class="tog on" data-layer="flow">血流</button>
+      <button class="tog on" data-layer="labels">標籤</button>
+      <button class="tog" id="tog-all-labels">全部標籤</button>
+    </div>
+    <div class="seg" role="group" aria-label="視角">
+      <button data-view="front">前</button>
+      <button data-view="back">後</button>
+      <button data-view="left">左</button>
+      <button data-view="right">右</button>
+      <button data-view="top">上</button>
+      <button id="btn-reset-view">⟲ 全身</button>
+      <button id="btn-rotate" class="on">↻ 自轉</button>
+      <button id="btn-shot">📷</button>
+    </div>
+  </div>
+
+  <div id="tooltip" class="tooltip" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+  <div id="loading" class="loading"><div class="spinner"></div><p>正在建立人體模型…</p></div>
+
+  <!-- ───────── 匯入 ───────── -->
+  <dialog id="import-modal" class="modal">
+    <form method="dialog" class="modal-head"><h2>匯入健檢資料</h2><button class="x" aria-label="關閉">✕</button></form>
+    <div class="modal-body">
+      <p class="muted">所有檔案都只在你的瀏覽器裡處理，不會上傳到任何伺服器。</p>
+      <label class="drop" id="drop">
+        <input type="file" id="file-input" multiple accept=".json,.csv,.txt,.pdf,.zip,.xml,application/pdf,application/json,text/csv,text/plain,application/zip,text/xml">
+        <div class="drop-icon">⬆</div>
+        <div><b>拖曳檔案到這裡</b>，或點一下選擇檔案</div>
+        <div class="muted small">支援：醫院給的<b>文字型 PDF 報告</b>、<b>Apple 健康 <code>export.zip</code></b>、本網站匯出的 <code>.json</code>、<code>.csv</code> 數值表、<code>.txt</code></div>
+      </label>
+      <div id="ah-progress" class="ah-progress" hidden><div class="bar"><i></i></div><span></span></div>
+      <details class="paste">
+        <summary>如何從 iPhone 匯出 Apple 健康資料？</summary>
+        <ol class="small">
+          <li>打開 iPhone 的「健康」App，點右上角的大頭照。</li>
+          <li>捲到最下面，點「輸出所有健康資料」，等它準備好（可能要幾分鐘）。</li>
+          <li>用 AirDrop、iCloud 雲碟或「儲存到檔案」把 <code>export.zip</code> 傳到電腦，直接拖到上面的框框即可，不用解壓縮。</li>
+        </ol>
+        <p class="small muted">檔案可能有好幾百 MB，會在瀏覽器裡以串流方式讀取，只保留最近 3 年的「每日彙總」（步數、心率、HRV、睡眠、血氧、體重、血壓、VO₂max…），不會保存原始紀錄，也不會上傳。</p>
+      </details>
+      <details class="paste">
+        <summary>或直接貼上報告文字（從 PDF / 網頁複製）</summary>
+        <textarea id="paste-text" rows="8" placeholder="例如：&#10;總膽固醇 236 mg/dL&#10;低密度脂蛋白膽固醇 162 H&#10;HbA1c 5.9 %"></textarea>
+        <button class="btn primary" id="btn-parse-text">解析文字</button>
+      </details>
+      <div class="grid-2">
+        <div class="tip-card">
+          <h4>影像光碟（DICOM）</h4>
+          <p>MRI、CT 等影像請到「◉ 影像」，選擇光碟的整個資料夾。</p>
+          <button class="btn" data-open="dicom-modal">開啟影像檢視器</button>
+        </div>
+        <div class="tip-card">
+          <h4>範本下載</h4>
+          <p>不想用 PDF 解析，也可以填寫範本後再匯入。</p>
+          <div class="row">
+            <button class="btn" id="btn-tpl-json">JSON 範本</button>
+            <button class="btn" id="btn-tpl-csv">CSV 範本</button>
+            <button class="btn" id="btn-load-sample">載入範例</button>
+          </div>
+        </div>
+      </div>
+      <div id="import-log" class="log"></div>
+    </div>
+  </dialog>
+
+  <!-- ───────── 編輯 ───────── -->
+  <dialog id="editor-modal" class="modal wide">
+    <form method="dialog" class="modal-head"><h2>編輯 / 確認資料</h2><button class="x" aria-label="關閉">✕</button></form>
+    <div class="modal-body">
+      <div id="editor-note" class="note" hidden></div>
+      <div class="ed-top">
+        <label>姓名<input id="ed-name" placeholder="可留空"></label>
+        <label>性別<select id="ed-sex"><option value="M">男</option><option value="F">女</option></select></label>
+        <label>出生年<input id="ed-birth" type="number" min="1900" max="2100" placeholder="例如 1980"></label>
+        <label>檢查日期<input id="ed-date" type="date"></label>
+        <label>醫院<input id="ed-hospital" placeholder="例如 台大醫院新竹臺大分院"></label>
+        <label>方案<input id="ed-package" placeholder="例如 至尊套餐"></label>
+      </div>
+      <div class="ed-tabs" id="ed-tabs"></div>
+      <div id="ed-panes"></div>
+    </div>
+    <div class="modal-foot">
+      <span class="muted small" id="ed-stat"></span>
+      <button class="btn" id="ed-cancel">取消</button>
+      <button class="btn primary" id="ed-save">儲存並更新 3D</button>
+    </div>
+  </dialog>
+
+  <!-- ───────── DICOM ───────── -->
+  <dialog id="dicom-modal" class="modal wide dicom">
+    <form method="dialog" class="modal-head"><h2>醫學影像檢視器（DICOM）</h2><button class="x" aria-label="關閉">✕</button></form>
+    <div class="modal-body dcm-body">
+      <div class="dcm-side">
+        <label class="btn primary file-btn">📁 選擇影像光碟資料夾<input type="file" id="dcm-dir" webkitdirectory directory multiple></label>
+        <label class="btn file-btn">選擇個別檔案<input type="file" id="dcm-files" multiple></label>
+        <div id="dcm-progress" class="muted small"></div>
+        <div id="dcm-series" class="series"><div class="empty">尚未載入影像</div></div>
+      </div>
+      <div class="dcm-main">
+        <div class="dcm-view"><canvas id="dcm-canvas" width="512" height="512"></canvas><div id="dcm-info" class="dcm-info">滾輪：換切片　拖曳：調整亮度 / 對比</div></div>
+        <input type="range" id="dcm-slider" min="0" max="0" value="0">
+        <div class="row wrap">
+          <button class="btn" id="dcm-play">▶ 播放</button>
+          <button class="btn" id="dcm-invert">反相</button>
+          <button class="btn" id="dcm-reset">自動窗位</button>
+          <button class="btn" data-preset="40,400">軟組織</button>
+          <button class="btn" data-preset="-600,1500">肺窗</button>
+          <button class="btn" data-preset="400,1800">骨窗</button>
+          <button class="btn" data-preset="40,80">腦窗</button>
+          <button class="btn primary" id="dcm-project">⇢ 投影到 3D 人體</button>
+        </div>
+        <p class="muted small">影像只在瀏覽器記憶體中讀取，不會儲存或上傳；重新整理頁面後需要重新選擇資料夾。</p>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ───────── 日常數據 / 整合分析 ───────── -->
+  <dialog id="health-modal" class="modal wide">
+    <form method="dialog" class="modal-head"><h2>日常數據 × 健檢 整合分析</h2><button class="x" aria-label="關閉">✕</button></form>
+    <div class="modal-body" id="health-body"></div>
+    <div class="modal-foot">
+      <span class="muted small" id="health-meta"></span>
+      <button class="btn" id="btn-ah-import">⬆ 匯入 Apple 健康</button>
+      <button class="btn primary" id="btn-summary">📋 產生分析摘要</button>
+    </div>
+  </dialog>
+
+  <!-- ───────── 全部數值 ───────── -->
+  <dialog id="table-modal" class="modal wide">
+    <form method="dialog" class="modal-head"><h2>全部檢驗數值</h2><button class="x" aria-label="關閉">✕</button></form>
+    <div class="modal-body">
+      <div class="row wrap filters">
+        <input id="tbl-search" placeholder="搜尋項目…">
+        <button class="tog on" data-filter="all">全部</button>
+        <button class="tog" data-filter="abn">只看注意 / 異常</button>
+      </div>
+      <div id="tbl"></div>
+    </div>
+  </dialog>
+
+  <!-- ───────── 說明 ───────── -->
+  <dialog id="help-modal" class="modal">
+    <form method="dialog" class="modal-head"><h2>使用說明</h2><button class="x" aria-label="關閉">✕</button></form>
+    <div class="modal-body prose">
+      <h4>操作</h4>
+      <ul>
+        <li>拖曳旋轉、滾輪縮放、右鍵（或雙指）平移。</li>
+        <li>點器官或左側清單，鏡頭會飛過去，右側顯示相關檢驗與影像發現。</li>
+        <li>顏色：<b class="c-normal">綠＝正常</b>、<b class="c-watch">黃＝注意</b>、<b class="c-abnormal">紅＝異常</b>、灰＝未檢查。</li>
+      </ul>
+      <h4>匯入資料</h4>
+      <ol>
+        <li><b>PDF 報告</b>：文字型 PDF 可以自動擷取數值，擷取後會先讓你確認再套用。掃描成圖片的 PDF 無法擷取文字，請改用「編輯」手動輸入。</li>
+        <li><b>影像光碟</b>：在「影像」選擇光碟根目錄，系統會自動依序列分組。</li>
+        <li><b>多年比較</b>：每次健檢各匯入一份報告（日期不同），數值旁會顯示趨勢線。</li>
+        <li><b>Apple 健康</b>：在 iPhone「健康」App 輸出 <code>export.zip</code> 後拖進「匯入資料」。步數、心率、HRV、睡眠、血氧、血壓、VO₂max 會一起反映在 3D 器官上，並在「⌚ 日常數據」和健檢結果交叉分析。</li>
+        <li><b>分析摘要</b>：「⌚ 日常數據」裡的「產生分析摘要」會整理成一份文字，可以貼給醫師或 AI 一起討論。</li>
+      </ol>
+      <h4>隱私</h4>
+      <p>這是純前端網頁，沒有後端伺服器。你的數值只存在這個瀏覽器的 localStorage，可隨時用「匯出」備份成 JSON，或在「編輯」中清除。<b>請不要把你的個人健檢資料 commit 到公開的 GitHub repo。</b></p>
+      <h4>免責聲明</h4>
+      <p>參考值為一般成人常用範圍，各醫院可能不同；匯入時若帶有醫院的參考值會優先採用。本工具僅作為視覺化與自我管理用途，不能取代醫師的診斷與建議。</p>
+      <div class="row"><button class="btn danger" id="btn-wipe">清除這個瀏覽器中的所有資料</button></div>
+    </div>
+  </dialog>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
