@@ -1,7 +1,8 @@
 // AI 健康助理：對話面板、設定、每小時巡檢、即時語音
 import { load, save, wipe, ready, bridge } from './store.js?v=dev';
 import { buildTools, snapshot, mealSlot } from './tools.js?v=dev';
-import { runAgent, listModels, checkBridge, bridgeLogout, bridgeBase, currentModel } from './llm.js?v=dev';
+import { runAgent, listModels, checkBridge, bridgeLogout, bridgeBase, currentModel, subModel } from './llm.js?v=dev';
+import { LiveSession } from './live.js?v=dev';
 import { VoiceSession } from './realtime.js?v=dev';
 import { BrowserVoice, browserVoiceSupported } from './webvoice.js?v=dev';
 
@@ -15,6 +16,7 @@ const TOOL_LABEL = {
   get_today_context: '查看今天的紀錄', log_meal: '記錄飲食', log_workout: '記錄運動', get_logs: '讀取飲食運動紀錄',
   update_preferences: '記住你的偏好', highlight_organ: '在 3D 人體上標示器官', show_metric_chart: '打開趨勢圖',
 };
+const LIVE_VOICES = ['pearl', 'quartz', 'ripple', 'halo', 'vesper', 'willow', 'stone', 'gleam', 'meridian', 'beacon', 'delta', 'cinder', 'juni', 'nuri'];
 const VOICES = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'];
 const MODEL_HINTS = ['gpt-5-mini', 'gpt-5', 'gpt-5-nano', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini'];
 const CHIPS = [
@@ -98,6 +100,7 @@ export function initAgent(ctx) {
     <div class="voice-stage" id="ag-voice" hidden>
       <canvas id="ag-orb" width="440" height="440"></canvas>
       <div class="voice-state" id="ag-vstate">連線中…</div>
+      <div class="voice-sub" id="ag-vsub"></div>
       <div class="row center"><button class="btn" id="ag-mute">🔇 靜音</button><button class="btn danger" id="ag-hang">結束語音</button></div>
     </div>
     <div class="agent-body" id="ag-msgs"></div>
@@ -272,21 +275,50 @@ export function initAgent(ctx) {
   // ───── 即時語音 ─────
   async function startVoice() {
     const sub = load().settings.provider === 'chatgpt';
-    if (!navigator.mediaDevices?.getUserMedia || (sub ? !browserVoiceSupported() : !window.RTCPeerConnection)) {
+    if (!navigator.mediaDevices?.getUserMedia || (sub ? !browserVoiceSupported() && !window.RTCPeerConnection : !window.RTCPeerConnection)) {
       ctx.toast(sub ? '這個瀏覽器不支援語音辨識，請改用 Chrome、Edge 或 Safari' : '這個瀏覽器不支援即時語音（需要 WebRTC 與麥克風權限）');
       return;
     }
     abort?.abort();
     showSettings(false);
+    $('#ag-vsub').textContent = sub ? '' : `Realtime · ${load().settings.realtimeModel}`;
     $('#ag-voice').hidden = false;
     $('#ag-mic').classList.add('on');
     panel.classList.add('voice-on');
     const L = { connecting: '連線中…', listening: '請說話，我在聽', hearing: '聽你說…', thinking: '思考中…', speaking: sub ? '回答中（點光球可以打斷）' : '回答中（可以直接打斷我）', idle: '已結束', error: '連線失敗', muted: '已靜音' };
     const onState = (st, interim) => {
-      $('#ag-vstate').textContent = interim ? `「${interim}」` : L[st] || st;
+      $('#ag-vstate').textContent = interim ? (st === 'hearing' ? `「${interim}」` : interim) : L[st] || st;
       panel.dataset.vstate = st;
     };
     const onError = (e) => { ctx.toast(esc(e.message || e), 6000); msgs.insertAdjacentHTML('beforeend', `<div class="msg system"><div class="bubble">⚠ ${esc(e.message || e)}</div></div>`); stopVoice(); };
+    if (sub && load().settings.voiceEngine !== 'browser' && window.RTCPeerConnection) {
+      // 訂閱模式優先試 GPT-Live（橋接器用訂閱 token 建立 session）；不行就退回瀏覽器語音
+      let backendModel;
+      try { backendModel = await subModel(); } catch (e) { onError(e); return; }
+      voice = new LiveSession({
+        tools,
+        backendModel,
+        instructions: `${systemPrompt(ctx.getState(), { voice: true })}\n\n# 你的角色\n你是語音前台。需要查使用者的健康資料、記錄飲食運動、在 3D 人體標示器官，或給具體的飲食運動建議時，交給後端處理（後端可以呼叫工具），再用口語簡短轉述結果。`,
+        backendInstructions: systemPrompt(ctx.getState(), { voice: true }),
+        onState,
+        onTranscript: (role, text) => push({ role, content: text, kind: 'voice' }),
+        onTool: (name, args, result) => { if (!result) $('#ag-vstate').textContent = `🔧 ${TOOL_LABEL[name] || name}…`; },
+        onError,
+      });
+      drawOrb();
+      try {
+        await voice.start();
+        $('#ag-vsub').textContent = `GPT-Live · ${voice.model} ＋ ${backendModel}`;
+        return;
+      } catch (e) {
+        cancelAnimationFrame(rafId);
+        voice = null;
+        const fb = browserVoiceSupported();
+        msgs.insertAdjacentHTML('beforeend', `<div class="msg system"><div class="bubble">⚠ ${esc(e.message || e)}${fb ? '<br>先改用瀏覽器語音辨識＋朗讀。' : ''}</div></div>`);
+        msgs.scrollTop = msgs.scrollHeight;
+        if (!fb) { stopVoice(); return; }
+      }
+    }
     if (sub) {
       // 訂閱模式：瀏覽器語音辨識 → ChatGPT（含工具）→ 瀏覽器朗讀
       voice = new BrowserVoice({
@@ -304,6 +336,7 @@ export function initAgent(ctx) {
         },
       });
       drawOrb();
+      $('#ag-vsub').textContent = `瀏覽器語音 ＋ ${currentModel()}`;
       try { await voice.start(); } catch (e) { onError(e); }
       return;
     }
@@ -419,8 +452,16 @@ export function initAgent(ctx) {
       </section>
       <section>
         <h4>🎙 語音</h4>
-        <p class="small muted" id="as-voice-note">${sub ? 'ChatGPT 訂閱模式：用瀏覽器的語音辨識與朗讀（建議 Chrome / Edge / Safari），由 ChatGPT 思考回答。' : 'API 金鑰模式：使用 OpenAI Realtime 即時語音，可以隨時打斷。'}</p>
-        <label ${sub ? 'hidden' : ''} id="as-voice-wrap">聲音 <select id="as-voice">${VOICES.map((v) => `<option ${v === st.voice ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+        ${sub ? `
+        <label>語音引擎 <select id="as-engine">
+          <option value="live" ${st.voiceEngine !== 'browser' ? 'selected' : ''}>GPT-Live 全雙工語音（實驗，用訂閱額度）</option>
+          <option value="browser" ${st.voiceEngine === 'browser' ? 'selected' : ''}>瀏覽器語音辨識＋朗讀</option></select></label>
+        <div class="row"><label>GPT-Live 模型 <input id="as-live-model" list="as-live-models" value="${esc(st.liveModel)}"></label>
+          <label>聲音 <select id="as-live-voice"><option value="">預設</option>${LIVE_VOICES.map((v) => `<option ${v === st.liveVoice ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
+        <datalist id="as-live-models"><option value="gpt-live-1.1"><option value="gpt-live-1"></datalist>
+        <p class="small muted">GPT-Live 可以邊聽邊說、隨時打斷；查資料與工具由「${esc(currentModel())}」在後端處理。若你的訂閱不能用 GPT-Live，會自動改用瀏覽器語音。</p>` : `
+        <p class="small muted">API 金鑰模式：使用 OpenAI Realtime 即時語音，可以隨時打斷。</p>
+        <label id="as-voice-wrap">聲音 <select id="as-voice">${VOICES.map((v) => `<option ${v === st.voice ? 'selected' : ''}>${v}</option>`).join('')}</select></label>`}
       </section>
       <section>
         <h4>⏰ 自動健康巡檢</h4>
@@ -491,9 +532,10 @@ export function initAgent(ctx) {
     const s = load();
     const v = (id) => $(id)?.value.trim();
     Object.assign(s.settings, {
-      provider: $('[name="as-prov"]:checked')?.value || 'chatgpt', bridgeUrl: v('#as-bridge-url') || s.settings.bridgeUrl, subModel: $('#as-submodel') ? $('#as-submodel').value : s.settings.subModel,
+      provider: $('[name="as-prov"]:checked')?.value || 'chatgpt',
+      voiceEngine: $('#as-engine') ? $('#as-engine').value : s.settings.voiceEngine, liveModel: v('#as-live-model') || s.settings.liveModel, liveVoice: $('#as-live-voice') ? $('#as-live-voice').value : s.settings.liveVoice, bridgeUrl: v('#as-bridge-url') || s.settings.bridgeUrl, subModel: $('#as-submodel') ? $('#as-submodel').value : s.settings.subModel,
       consent: $('#as-consent').checked, apiKey: v('#as-key'), model: v('#as-model') || 'gpt-5-mini', realtimeModel: v('#as-rt') || 'gpt-realtime',
-      baseUrl: v('#as-base') || 'https://api.openai.com/v1', voice: v('#as-voice'), interval: +v('#as-int'), quietStart: +v('#as-qs'), quietEnd: +v('#as-qe'), notify: $('#as-notify').checked,
+      baseUrl: v('#as-base') || 'https://api.openai.com/v1', voice: v('#as-voice') || s.settings.voice, interval: +v('#as-int'), quietStart: +v('#as-qs'), quietEnd: +v('#as-qe'), notify: $('#as-notify').checked,
     });
     for (const k of ['diet', 'allergies', 'dislikes', 'goals', 'notes']) s.prefs[k] = v(`#ap-${k}`);
     save();

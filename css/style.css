@@ -402,3 +402,4 @@ body.agent-open .agent-fab { display: none; }
 .agent-settings .steps { padding-left: 18px; line-height: 1.8; margin: 6px 0; }
 .agent-settings #as-sub > .row, .agent-settings #as-sub > label { margin-bottom: 10px; }
 #ag-orb { cursor: pointer; }
+.voice-sub { font-size: 11px; color: var(--muted); font-family: var(--mono); margin: -6px 0 10px; min-height: 1em; }

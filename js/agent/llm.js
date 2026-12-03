@@ -69,7 +69,7 @@ export async function listModels() {
 }
 
 // 訂閱模式：沒指定模型時自動挑第一個可用的
-async function subModel() {
+export async function subModel() {
   const s = load().settings;
   if (s.subModel) return s.subModel;
   const ids = await listModels();

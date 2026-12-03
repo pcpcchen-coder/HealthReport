@@ -105,7 +105,9 @@ sequenceDiagram
 - **安全**：只聽 127.0.0.1；只接受本機與 GitHub Pages 網站的來源（CORS + Private Network Access），其他網站不能用你的額度；檢查 Host 防 DNS rebinding；只轉送兩個 API。
 - **網站**：橋接器同時提供整個網站（`http://127.0.0.1:1455/`），同源最穩定；GitHub Pages 版也能連，但部分瀏覽器會擋 https 網頁連本機 http。
 - **工具呼叫**：依官方建議把 10 個健康工具包在 `namespace`（health）裡；若伺服器回 400 不支援，自動改用一般 function 工具。推理項目用 `reasoning.encrypted_content` 原樣送回。
-- **語音**：訂閱模式改用瀏覽器的語音辨識（zh-TW）→ ChatGPT（含工具）→ 語音合成逐句朗讀（邊串流邊念）；點光球可打斷。API 金鑰模式仍用 Realtime。
+- **語音（GPT-Live，實驗）**：訂閱模式預設先試 GPT-Live 全雙工語音（`gpt-live-1.1`，不行再試 `gpt-live-1`）。瀏覽器建立 WebRTC offer，橋接器用訂閱 token 呼叫 `POST /v1/live/sessions`（`transport: webrtc`）拿回 SDP answer，之後語音直接在瀏覽器與 OpenAI 之間傳。GPT-Live 只負責聽與說；查資料、記錄、標示器官交給 `delegation`（Responses 模型＝訂閱模式選的模型），自訂工具由瀏覽器執行後用 `response.item.create` ＋ `response.create` 送回。逐字稿來自 `session.input_transcript.delta` / `session.output_transcript.delta`。
+  - OpenAI 的 Sign in with ChatGPT 文件沒有寫訂閱 token 能不能用 Live API；若伺服器拒絕（例如 `subscription_sharing_route_not_supported`），畫面會顯示原因並自動改用下一種。
+- **語音（瀏覽器）**：瀏覽器語音辨識（zh-TW）→ ChatGPT（含工具）→ 語音合成逐句朗讀（邊串流邊念）；點光球可打斷。API 金鑰模式仍用 Realtime。
 - **額度**：Plus 有 5 小時用量上限（與其他 App 共用），另外可以在 ChatGPT 設定每個 App 的每週上限；用完時助理會顯示中文說明。
 
 ## 3. 第二階段（規劃）：網頁沒開也會巡檢
